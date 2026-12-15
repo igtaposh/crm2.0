@@ -1,0 +1,51 @@
+import express from "express";
+import { authenticate, check_permission } from "../../middlewares/auth.js";
+import {
+  create_itinerary,
+  get_itinerary,
+  list_itineraries,
+  list_itineraries_by_destination,
+  update_itinerary,
+  update_itinerary_status,
+} from "../../controllers/itineraries/itinerary.js";
+
+const router = express.Router();
+
+router.post(
+  "/create",
+  authenticate,
+  check_permission("quaries", "create"),
+  create_itinerary,
+);
+router.get(
+  "/all",
+  authenticate,
+  check_permission("quaries", "read"),
+  list_itineraries,
+);
+router.get(
+  "/all/destination/:id",
+  authenticate,
+  check_permission("quaries", "read"),
+  list_itineraries_by_destination,
+);
+router.get(
+  "/me/:id",
+  authenticate,
+  check_permission("quaries", "read"),
+  get_itinerary,
+);
+router.patch(
+  "/update/:id",
+  authenticate,
+  check_permission("quaries", "update"),
+  update_itinerary,
+);
+router.patch(
+  "/update/status/:id",
+  authenticate,
+  check_permission("quaries", "update"),
+  update_itinerary_status,
+);
+
+export default router;

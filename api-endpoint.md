@@ -1,0 +1,558 @@
+# CRM 2.0 API
+
+The 111 routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to change it. Each path includes `/api`. Use HTTPS outside a local test environment.
+
+## Requests and responses
+
+- Send JSON with `Content-Type: application/json`. The body limit is 1 MB. Images use HTTP or HTTPS URLs. No multipart uploads or pagination parameters are registered.
+- Login sets an HTTP-only, secure cookie named `user_token` or `super_admin_token`. Send that cookie over HTTPS or use `Authorization: Bearer <JWT>`. Sessions last one day. Logout and password changes revoke existing sessions for the account.
+- User routes require an active, verified organization account, an active organization and an active branch when assigned. Each listed permission is required. Role names alone do not grant access.
+- A typical success is `{"success":true,"message":"Client created successfully.","data":{}}`. Lists usually return arrays. Some actions omit data, login may return `admin`, and reset verification returns `reset_token`.
+- A typical error is `{"success":false,"message":"Invalid branch ID."}`. Expect 200 for success, 201 for creation, 400 for invalid input, 401 for missing or expired credentials, 403 for denied access, 404 for missing records, 409 for conflicts, 413 for oversized bodies, 429 for rate limits and 500 for server errors.
+- The API allows 300 requests per 15 minutes per IP. Each login limiter counts 15 failed requests per 15 minutes. OTP send and verify limits are 3 and 5 per 10 minutes respectively. Codes and reset tokens expire after 10 minutes.
+- The legacy input `password_hash` accepts a new password over HTTPS. The server hashes it. User passwords need at least eight characters, an uppercase letter, a digit and a special character, within 72 bytes. Super admin passwords use 8–64 characters with uppercase, lowercase, a digit and one of `@$!%*?&#`.
+- Dates use calendar days. Use distinct IDs in itinerary arrays in visit and check-in order. Pass `[]` for no hotels. On itinerary update, send the current base price before the selected hotel difference. Use dedicated price routes for catalog changes.
+- Payment requests require a fresh UUID in the JSON field `idempotency_key`. Reuse that key with the same quary and payment details for a retry. Conflicting amounts, methods, notes or directions return 409. The header alone is insufficient. Use `partial` for a remaining balance, `paid` or `completed` to settle and `refunded` for a debit.
+- A first credit queues an invoice and an itinerary when available. Missing itinerary details can produce a later follow-up. Later credits queue an invoice only. Refunds do not create invoices.
+
+## Using the Postman files
+
+Import both files from `postman/` and select **CRM 2.0 — Local Development**. Use a disposable database and a mail sink. The collection changes account credentials, records payments and deactivates test records. Start with fresh fixtures for each full run.
+
+Set `base_url`, `admin_email`, `admin_password`, `user_email`, `user_password`, `new_password` and `permission_id` locally. Use a verified organization user with the permissions below and a clients.read permission ID in that organization. The separate organization created by the super admin is used for administration tests. There is no permission provisioning API.
+
+Run folders in order. Login scripts capture the cookies for bearer authentication. In a manual run, pause after each code request and fill `employee_otp`, `user_otp` and `admin_otp` from the test mailbox before verification. The local test harness supplied these in memory. Keep credentials out of shared exports. Examples use Postman variables.
+
+## Health
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/health` | GET | Public | — | — | — | Check uptime and server time |
+
+## Super admin authentication
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/admin/login` | POST | Public | — | — | `password`: string (required)<br>`email`: email string (required) | Sign in and set the super admin cookie |
+| `/api/admin/logout` | POST | Super admin | — | — | — | Revoke administrator sessions and clear cookie |
+| `/api/admin/update/profile` | PATCH | Super admin | — | — | `email`: email string (required)<br>`password`: string (required) | Confirm the password and set the email |
+| `/api/admin/otp/password` | PATCH | Super admin | — | — | `old_password`: string (required)<br>`new_password`: string (required) | Change the current password and revoke sessions |
+| `/api/admin/password-reset/send-otp` | POST | Public | — | — | `email`: email string (required) | Send a reset code if the account exists |
+| `/api/admin/password-reset/verify-otp` | POST | Public | — | — | `email`: email string (required)<br>`otp`: six-digit string (required) | Exchange a code for a reset token |
+| `/api/admin/password-reset` | PATCH | Public | — | — | `reset_token`: string (required)<br>`password`: string (required) | Reset super admin password |
+
+## Organization administration
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/admin/organization/create` | POST | Super admin | — | — | `name`: string (required)<br>`legal_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`website`: string (optional)<br>`gstin`: string (optional)<br>`pan`: string (optional)<br>`currency`: 3-letter string (optional)<br>`timezone`: string (optional) | Create organization |
+| `/api/admin/organization/all` | GET | Super admin | — | — | — | Get all organizations |
+| `/api/admin/organization/update/profile/:id` | PATCH | Super admin | `id`: UUID (required) | — | — | Apply a pending request by request ID |
+| `/api/admin/organization/update/status/:id` | PATCH | Super admin | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update organization status |
+| `/api/admin/organization/update/all` | GET | Super admin | — | — | — | List organization update requests |
+
+**POST `/api/admin/organization/create`**
+
+```json
+{
+  "name": "QA Tours {{$guid}}"
+}
+```
+
+## Organization administrators
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/admin/user/create/:id` | POST | Super admin | `id`: UUID (required) | — | `name`: string (required)<br>`email`: email string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`password_hash`: string (required)<br>`designation`: string (optional) | Create an administrator for the organization ID |
+
+## Users and authentication
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/user/login` | POST | Public | — | — | `email`: email string (required)<br>`password`: string (required) | Sign in with a verified email |
+| `/api/user/logout` | GET | User | — | — | — | Revoke user sessions and clear cookie |
+| `/api/user/update/profile` | PATCH | User | — | — | `password`: string (required)<br>`name`: string (optional)<br>`password_hash`: string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`designation`: string (optional) | Confirm password and change at least one other field |
+| `/api/user/update/email` | PATCH | User | — | — | `new_email`: email string (required)<br>`password`: string (required) | Change address and require verification |
+| `/api/user/otp/sent` | POST | Public | — | — | `email`: email string (required)<br>`type`: verify / reset (required) | Send a verification or reset code |
+| `/api/user/otp/verify` | PATCH | Public | — | — | `otp`: six-digit string (required)<br>`email`: email string (required)<br>`type`: verify / reset (required) | Verify a code and return a reset token for reset only |
+| `/api/user/reset/password` | PATCH | Public | — | — | `reset_token`: string (required)<br>`password`: string (required) | Reset user password |
+| `/api/user/me` | GET | User | — | — | — | Get the signed-in user |
+| `/api/user/create` | POST | User · users.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`password_hash`: string (required)<br>`role`: admin / user / sales / service / accounts / etc (required)<br>`designation`: string (optional)<br>`permissions`: UUID[] (required) | Create an employee and assign organization permissions |
+| `/api/user/all` | GET | User · users.read | — | — | — | List users |
+| `/api/user/update/status/:id` | POST | User · users.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Change the employee identified by user ID |
+
+**POST `/api/user/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Sam Example",
+  "email": "sam@example.invalid",
+  "password_hash": "{{user_password}}",
+  "role": "sales",
+  "permissions": [
+    "{{permission_id}}"
+  ]
+}
+```
+
+## Organization profile and requests
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/organization/me` | GET | User | — | — | — | Get the current organization |
+| `/api/organization/update/request` | POST | User · organization.update | — | — | `legal_name`: string (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`website`: string (optional)<br>`gstin`: string (optional)<br>`pan`: string (optional)<br>`currency`: 3-letter string (optional)<br>`timezone`: string (optional) | Submit at least one change for approval |
+| `/api/organization/update/request/all` | POST | User · organization.update | — | — | — | List my organization update requests |
+| `/api/organization/update/request/cancel/:id` | PATCH | User · organization.update | `id`: UUID (required) | — | `remark`: string (optional) | Cancel a pending request by request ID |
+
+**POST `/api/organization/update/request`**
+
+```json
+{
+  "name": "Travel Test Group"
+}
+```
+
+## Branches
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/branch/create` | POST | User · branches.create | — | — | `branch_name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`city`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`gstin`: string (optional)<br>`is_head_office`: boolean (required) | Create branch |
+| `/api/branch/all` | GET | User · branches.read | — | — | — | List branches |
+| `/api/branch/me/:id` | GET | User | `id`: UUID (required) | — | — | Get one branch by ID |
+| `/api/branch/update/:id` | PATCH | User · branches.update | `id`: UUID (required) | — | `branch_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`city`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`gstin`: string (optional)<br>`is_head_office`: boolean (optional) | Update branch data with at least one field |
+| `/api/branch/update/status/:id` | PATCH | User · branches.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update branch status |
+
+**POST `/api/branch/create`**
+
+```json
+{
+  "branch_name": "Travel Desk",
+  "city": "Pune",
+  "state": "Maharashtra",
+  "country": "India",
+  "is_head_office": true
+}
+```
+
+**PATCH `/api/branch/update/:id`**
+
+```json
+{
+  "branch_name": "Travel Desk",
+  "city": "Pune",
+  "state": "Maharashtra",
+  "country": "India",
+  "is_head_office": true
+}
+```
+
+## Destinations
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/destination/create` | POST | User · destinations.create | — | — | `branch_id`: UUID (required)<br>`title`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`latitude`: number or numeric string (required)<br>`longitude`: number or numeric string (required)<br>`description`: string (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Create destination |
+| `/api/destination/all` | GET | User · destinations.read | — | `branch_id`: UUID (optional)<br>`status`: active / inactive (optional)<br>`search`: string (optional) | — | List destinations |
+| `/api/destination/me/:id` | GET | User · destinations.read | `id`: UUID (required) | — | — | Get destination |
+| `/api/destination/update/:id` | PATCH | User · destinations.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`title`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`latitude`: number or numeric string (optional)<br>`longitude`: number or numeric string (optional)<br>`description`: string (optional)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Update destination with at least one field |
+| `/api/destination/update/status/:id` | PATCH | User · destinations.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update destination status |
+
+**POST `/api/destination/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "title": "Pune",
+  "state": "Maharashtra",
+  "latitude": 18.52,
+  "longitude": 73.85,
+  "description": "City walk",
+  "cover_image_link": "https://example.invalid/view.jpg"
+}
+```
+
+**PATCH `/api/destination/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "title": "Pune Revised",
+  "state": "Maharashtra",
+  "latitude": 18.52,
+  "longitude": 73.85,
+  "description": "City walk",
+  "cover_image_link": "https://example.invalid/view.jpg"
+}
+```
+
+## Hotel vendors
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/hotel-vendor/create` | POST | User · hotels.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
+| `/api/hotel-vendor/all` | GET | User · hotels.read | — | `branch_id`: UUID (optional)<br>`destination_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
+| `/api/hotel-vendor/me/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | Get hotel vendor |
+| `/api/hotel-vendor/update/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (optional) | Update hotel vendor with at least one field |
+| `/api/hotel-vendor/update/status/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `status`: active / inactive (required)<br>`notes`: string (optional) | Update hotel vendor status |
+
+**POST `/api/hotel-vendor/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Valley Stays",
+  "phone": "9000000001",
+  "destination_ids": [
+    "{{destination_id}}",
+    "{{second_destination_id}}"
+  ]
+}
+```
+
+**PATCH `/api/hotel-vendor/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Valley Stays Revised",
+  "phone": "9000000001",
+  "destination_ids": [
+    "{{destination_id}}",
+    "{{second_destination_id}}"
+  ]
+}
+```
+
+## Hotels
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/hotel/create` | POST | User · hotels.create | — | — | `branch_id`: UUID (optional)<br>`destinations`: UUID (required)<br>`vendor`: UUID (required)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 1–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create hotel |
+| `/api/hotel/all` | GET | User · hotels.read | — | — | — | List hotels |
+| `/api/hotel/all/destination/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | List hotels by destination |
+| `/api/hotel/all/vendor/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | List hotels by vendor |
+| `/api/hotel/update/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`destinations`: UUID (required)<br>`vendor`: UUID (required)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 1–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Update hotel details using the current price |
+| `/api/hotel/update/status/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update hotel status |
+| `/api/hotel/update/price/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Apply the price difference to linked itineraries |
+
+**POST `/api/hotel/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Pearl Lodge",
+  "destinations": "{{destination_id}}",
+  "vendor": "{{hotel_vendor_id}}",
+  "stars": 4,
+  "cover_image_link": "https://example.invalid/view.jpg",
+  "base_price": 1000,
+  "price_valid_from": "2034-01-01",
+  "price_valid_to": "2036-12-31",
+  "currency": "inr"
+}
+```
+
+**PATCH `/api/hotel/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Pearl Lodge Revised",
+  "destinations": "{{destination_id}}",
+  "vendor": "{{hotel_vendor_id}}",
+  "stars": 4,
+  "cover_image_link": "https://example.invalid/view.jpg",
+  "base_price": 1000,
+  "price_valid_from": "2034-01-01",
+  "price_valid_to": "2036-12-31",
+  "currency": "inr"
+}
+```
+
+## Transport operators
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/transport-operator/create` | POST | User · transports.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Create transport operator |
+| `/api/transport-operator/all` | GET | User · transports.read | — | — | — | List transport operators |
+| `/api/transport-operator/me/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | Get transport operator |
+| `/api/transport-operator/update/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Update transport operator |
+| `/api/transport-operator/update/status/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update transport operator status |
+
+## Transports
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/transport/create` | POST | User · transports.create | — | — | `branch_id`: UUID (optional)<br>`operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_from`: string (optional)<br>`destination_to`: string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 0–5 (optional)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create transport |
+| `/api/transport/me/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | Get transport |
+| `/api/transport/all` | GET | User · transports.read | — | — | — | List transports |
+| `/api/transport/all/operator/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | List transports by operator |
+| `/api/transport/update/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_from`: string (optional)<br>`destination_to`: string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 0–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`description`: string (optional) | Update transport |
+| `/api/transport/update/status/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update transport status |
+| `/api/transport/update/price/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Apply the price difference to linked itineraries |
+
+**POST `/api/transport/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "operator": "{{transport_operator_id}}",
+  "vehicle_type": "Van",
+  "vehicle_name": "Tour Van",
+  "vehicle_number": "MH12QA1234",
+  "stars": 4,
+  "cover_image_link": "https://example.invalid/view.jpg",
+  "base_price": 1000,
+  "price_valid_from": "2034-01-01",
+  "price_valid_to": "2036-12-31",
+  "currency": "inr"
+}
+```
+
+**PATCH `/api/transport/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "operator": "{{transport_operator_id}}",
+  "vehicle_type": "Van",
+  "vehicle_name": "Tour Van",
+  "vehicle_number": "MH12QA1234",
+  "stars": 4,
+  "cover_image_link": "https://example.invalid/view.jpg"
+}
+```
+
+## Policies
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/policy/create` | POST | User · policies.create | — | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Create policy |
+| `/api/policy/all` | GET | User · policies.read | — | — | — | List policies |
+| `/api/policy/all/active` | GET | User · policies.read | — | — | — | List active policies |
+| `/api/policy/me/:id` | GET | User · policies.read | `id`: UUID (required) | — | — | Get policy |
+| `/api/policy/update/:id` | PATCH | User · policies.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Update policy |
+| `/api/policy/update/status/:id` | PATCH | User · policies.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update policy status |
+
+## Terms
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/term/create` | POST | User · terms.create | — | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Create term |
+| `/api/term/all` | GET | User · terms.read | — | — | — | List terms |
+| `/api/term/all/active` | GET | User · terms.read | — | — | — | List active terms |
+| `/api/term/me/:id` | GET | User · terms.read | `id`: UUID (required) | — | — | Get term |
+| `/api/term/update/:id` | PATCH | User · terms.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Update term |
+| `/api/term/update/status/:id` | PATCH | User · terms.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update term status |
+
+## Clients
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/client/create` | POST | User · clients.create | — | — | `branch_id`: UUID (optional)<br>`client_type`: individual / agent / corporate (optional)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`notes`: string (optional) | Create client |
+| `/api/client/all` | GET | User · clients.read | — | — | — | List clients |
+| `/api/client/me/:id` | GET | User · clients.read | `id`: UUID (required) | — | — | Get client |
+| `/api/client/all/active` | GET | User · clients.read | — | — | — | List active clients |
+| `/api/client/all/search` | GET | User · clients.read | — | `search`: string (required) | — | Search clients |
+| `/api/client/all/:client_type` | GET | User · clients.read | `client_type`: individual / agent / corporate (required) | — | — | List clients by type |
+| `/api/client/update/:id` | PATCH | User · clients.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`client_type`: individual / agent / corporate (required)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`notes`: string (optional) | Update client |
+| `/api/client/update/status/:id` | PATCH | User · clients.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update client status |
+
+**POST `/api/client/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Avery Example",
+  "city": "Pune",
+  "state": "Maharashtra",
+  "client_type": "individual",
+  "email": "avery@example.invalid",
+  "phone": "9000000003"
+}
+```
+
+**PATCH `/api/client/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "name": "Avery Example Revised",
+  "city": "Pune",
+  "state": "Maharashtra",
+  "client_type": "individual",
+  "email": "avery@example.invalid",
+  "phone": "9000000003"
+}
+```
+
+## Itineraries
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/itinerary/create` | POST | User · quaries.create | — | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Create itinerary |
+| `/api/itinerary/all` | GET | User · quaries.read | — | — | — | List itineraries |
+| `/api/itinerary/all/destination/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | List itineraries by destination |
+| `/api/itinerary/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get itinerary |
+| `/api/itinerary/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
+| `/api/itinerary/update/status/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update itinerary status |
+
+**POST `/api/itinerary/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "destination_ids": [
+    "{{destination_id}}",
+    "{{second_destination_id}}"
+  ],
+  "hotel_ids": [
+    "{{hotel_id}}",
+    "{{second_hotel_id}}"
+  ],
+  "transport": "{{transport_id}}",
+  "policy": "{{policy_id}}",
+  "term": "{{term_id}}",
+  "name": "Western Ghats",
+  "start_date": "2035-01-01",
+  "end_date": "2035-01-05",
+  "adults": 2,
+  "childs": 0,
+  "base_price": 5000,
+  "currency": "inr"
+}
+```
+
+**PATCH `/api/itinerary/update/:id`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "destination_ids": [
+    "{{second_destination_id}}",
+    "{{destination_id}}"
+  ],
+  "hotel_ids": [
+    "{{second_hotel_id}}",
+    "{{hotel_id}}"
+  ],
+  "transport": "{{transport_id}}",
+  "policy": "{{policy_id}}",
+  "term": "{{term_id}}",
+  "name": "Western Ghats Revised",
+  "start_date": "2035-01-01",
+  "end_date": "2035-01-05",
+  "adults": 2,
+  "childs": 0,
+  "base_price": 5000,
+  "currency": "inr"
+}
+```
+
+## Itinerary days
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/day/create` | POST | User · quaries.create | — | — | `itinerary_id`: UUID (required)<br>`day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Create itinerary day |
+| `/api/day/all/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | List days by itinerary ID in day order |
+| `/api/day/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get itinerary day |
+| `/api/day/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Update itinerary day |
+
+**POST `/api/day/create`**
+
+```json
+{
+  "itinerary_id": "{{itinerary_id}}",
+  "day_number": 1,
+  "title": "Arrival",
+  "description": "Meet at the station"
+}
+```
+
+**PATCH `/api/day/update/:id`**
+
+```json
+{
+  "day_number": 1,
+  "title": "Arrival Revised",
+  "description": "Meet at the station"
+}
+```
+
+## Quaries
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/quary/create` | POST | User · quaries.create | — | — | `branch_id`: UUID (required)<br>`client`: UUID (required)<br>`travel_month`: string (required)<br>`date_from`: YYYY-MM-DD (required)<br>`date_to`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`remark`: string (optional)<br>`itinerary_id`: UUID (optional)<br>`assigned_to`: UUID (optional)<br>`pickup_location`: string (optional)<br>`drop_location`: string (optional)<br>`destination_ids`: UUID[] (required)<br>`currency`: 3-letter string (optional) | Create an enquiry and queue acknowledgement |
+| `/api/quary/all` | GET | User · quaries.read | — | — | — | List quaries |
+| `/api/quary/all/me` | GET | User · quaries.read | — | — | — | List enquiries assigned to the signed-in user |
+| `/api/quary/all/:client_id` | GET | User · quaries.read | `client_id`: UUID (required) | — | — | List client quaries |
+| `/api/quary/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get quary |
+| `/api/quary/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `travel_month`: string (required)<br>`date_from`: YYYY-MM-DD (required)<br>`date_to`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`remark`: string (optional)<br>`pickup_location`: string (optional)<br>`drop_location`: string (optional)<br>`destination_ids`: UUID[] (required) | Update quary |
+| `/api/quary/assign/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `assigned_to`: UUID or null (required) | Assign an employee or clear with null |
+| `/api/quary/assign/itinerary/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `itinerary_id`: UUID or null (required) | Link an itinerary or clear with null |
+| `/api/quary/update/status/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `status`: pending / confirmed / ongoing / completed / cancelled (required) | Update quary status |
+| `/api/quary/update/price/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `sub_total`: integer (required without itinerary)<br>`discount`: integer (optional)<br>`tax_amount`: integer (optional)<br>`currency`: 3-letter string (optional) | Set pending quary pricing before payment |
+
+**POST `/api/quary/create`**
+
+```json
+{
+  "branch_id": "{{branch_id}}",
+  "client": "{{client_id}}",
+  "travel_month": "January",
+  "date_from": "2035-01-01",
+  "date_to": "2035-01-05",
+  "adults": 2,
+  "childs": 0,
+  "destination_ids": [
+    "{{second_destination_id}}",
+    "{{destination_id}}"
+  ]
+}
+```
+
+**PATCH `/api/quary/update/:id`**
+
+```json
+{
+  "travel_month": "January",
+  "date_from": "2035-01-01",
+  "date_to": "2035-01-05",
+  "adults": 2,
+  "childs": 0,
+  "destination_ids": [
+    "{{second_destination_id}}",
+    "{{destination_id}}"
+  ]
+}
+```
+
+## Payments
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/payment/create/:id` | PATCH | User · payments.create, quaries.update | `id`: UUID (required) | — | `payment_status`: paid / partial / refunded / completed (required)<br>`payment_method`: cash / upi / neft / rtgs / cheque / gateway (required)<br>`amount`: positive number, ≤2 decimals (required)<br>`idempotency_key`: UUID (required)<br>`notes`: string (optional) | Record a credit or refund by quary ID |
+| `/api/payment/all` | GET | User · payments.read | — | — | — | List payments |
+| `/api/payment/all/:quary_id` | GET | User · payments.read | `quary_id`: UUID (required) | — | — | Get credits, refunds and balance |
+
+**PATCH `/api/payment/create/:id`**
+
+```json
+{
+  "payment_status": "partial",
+  "payment_method": "cash",
+  "amount": 100.25,
+  "idempotency_key": "{{idempotency_key}}"
+}
+```
+
+## Invoices
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/invoice/all` | GET | User · invoices.read | — | — | — | List invoices |
+| `/api/invoice/me/:id` | GET | User · invoices.read | `id`: UUID (required) | — | — | Get the invoice and linked records |
+| `/api/invoice/payment/:payment_no` | GET | User · invoices.read | `payment_no`: string (required) | — | — | Find an invoice by payment number |
+| `/api/invoice/quary/:quary_id` | GET | User · invoices.read | `quary_id`: UUID (required) | — | — | Get quary invoices |
+| `/api/invoice/client/:client_id` | GET | User · invoices.read | `client_id`: UUID (required) | — | — | Get client invoices |

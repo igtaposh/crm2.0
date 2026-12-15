@@ -1,0 +1,1398 @@
+import pool from "../../config/db.js";
+import { randomUUID } from "node:crypto";
+import { queue_email_job } from "../../utils/email_jobs.js";
+import {
+  get_itinerary_pdf_snapshot,
+  get_quary_email_snapshot,
+} from "../../utils/customer_email_data.js";
+
+export const create_quary = async (req, res) => {
+  const {
+    branch_id,
+    client,
+    travel_month,
+    date_from,
+    date_to,
+    adults,
+    childs,
+    remark,
+    itinerary_id,
+    assigned_to,
+    pickup_location,
+    drop_location,
+    destination_ids,
+    currency,
+  } = req.body;
+
+  const organization_id = req.user.organization_id;
+
+  let db;
+
+  try {
+    if (
+      !branch_id ||
+      !client ||
+      !travel_month ||
+      !date_from ||
+      !date_to ||
+      adults == null ||
+      childs == null
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide all required fields.",
+      });
+    }
+
+    if (
+      typeof branch_id !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        branch_id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid branch ID.",
+      });
+    }
+
+    if (
+      typeof client !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        client,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid client ID.",
+      });
+    }
+
+    if (
+      itinerary_id != null &&
+      (typeof itinerary_id !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          itinerary_id,
+        ))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid itinerary ID.",
+      });
+    }
+
+    if (
+      assigned_to != null &&
+      (typeof assigned_to !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          assigned_to,
+        ))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid assigned user ID.",
+      });
+    }
+
+    if (
+      !Array.isArray(destination_ids) ||
+      !destination_ids.length ||
+      !destination_ids.every(
+        (id) =>
+          typeof id === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            id,
+          ),
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid destination IDs.",
+      });
+    }
+
+    const unique_destinations = [
+      ...new Set(destination_ids.map((id) => id.toLowerCase())),
+    ];
+
+    if (
+      typeof travel_month !== "string" ||
+      !travel_month.trim() ||
+      travel_month.trim().length > 100
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid travel month.",
+      });
+    }
+
+    if (
+      typeof date_from !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date_from) ||
+      typeof date_to !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date_to) ||
+      date_to < date_from
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid travel dates.",
+      });
+    }
+
+    if (
+      Number.isNaN(Date.parse(date_from)) ||
+      Number.isNaN(Date.parse(date_to)) ||
+      new Date(date_from).toISOString().slice(0, 10) !== date_from ||
+      new Date(date_to).toISOString().slice(0, 10) !== date_to ||
+      date_from.startsWith("0000") ||
+      date_to.startsWith("0000")
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid calendar dates.",
+      });
+    }
+
+    if (!Number.isInteger(adults) || adults < 0 || adults > 2147483647) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid number of adults.",
+      });
+    }
+
+    if (!Number.isInteger(childs) || childs < 0 || childs > 2147483647) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid number of children.",
+      });
+    }
+
+    if (remark != null && typeof remark !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid remark.",
+      });
+    }
+
+    if (
+      pickup_location != null &&
+      (typeof pickup_location !== "string" ||
+        pickup_location.trim().length > 150)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup location.",
+      });
+    }
+
+    if (
+      drop_location != null &&
+      (typeof drop_location !== "string" || drop_location.trim().length > 150)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid drop location.",
+      });
+    }
+
+    if (
+      currency !== undefined &&
+      (typeof currency !== "string" || !/^[a-zA-Z]{3}$/.test(currency))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid currency.",
+      });
+    }
+
+    db = await pool.connect();
+
+    await db.query("BEGIN");
+
+    // Check travel date
+    const date_check = await db.query(
+      `SELECT $1::date >= CURRENT_DATE AS is_valid`,
+      [date_from],
+    );
+
+    if (!date_check.rows[0].is_valid) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "Travel date cannot be in the past.",
+      });
+    }
+
+    // Check branch
+    const branch = await db.query(
+      `SELECT id FROM branches
+       WHERE id = $1 AND organization_id = $2
+       FOR SHARE`,
+      [branch_id, organization_id],
+    );
+
+    if (!branch.rowCount) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid branch.",
+      });
+    }
+
+    // Check client
+    const client_details = await db.query(
+      `SELECT id FROM clients
+       WHERE id = $1
+       AND organization_id = $2
+       AND status = 'active'
+       FOR SHARE`,
+      [client, organization_id],
+    );
+
+    if (!client_details.rowCount) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or inactive client.",
+      });
+    }
+
+    // Check itinerary
+    if (itinerary_id) {
+      const itinerary = await db.query(
+        `SELECT id FROM itineraries
+         WHERE id = $1
+         AND organization_id = $2
+         AND status = 'active'
+         FOR SHARE`,
+        [itinerary_id, organization_id],
+      );
+
+      if (!itinerary.rowCount) {
+        await db.query("ROLLBACK");
+
+        return res.status(400).json({
+          success: false,
+          message: "Invalid or inactive itinerary.",
+        });
+      }
+    }
+
+    // Check assigned user
+    if (assigned_to) {
+      const user = await db.query(
+        `SELECT id FROM users
+         WHERE id = $1 AND organization_id = $2
+         FOR SHARE`,
+        [assigned_to, organization_id],
+      );
+
+      if (!user.rowCount) {
+        await db.query("ROLLBACK");
+
+        return res.status(400).json({
+          success: false,
+          message: "Invalid assigned user.",
+        });
+      }
+    }
+
+    // Check destinations
+    const destinations = await db.query(
+      `SELECT id FROM destinations
+       WHERE organization_id = $1
+       AND id = ANY($2::uuid[])
+       AND status = 'active'
+       FOR SHARE`,
+      [organization_id, unique_destinations],
+    );
+
+    if (destinations.rowCount !== unique_destinations.length) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "One or more destinations are invalid.",
+      });
+    }
+
+    const quary_no = `QRY-${randomUUID().toUpperCase()}`;
+
+    // Create quary
+    const result = await db.query(
+      `INSERT INTO quaries
+       (
+         organization_id,
+         branch_id,
+         client,
+         quary_no,
+         travel_month,
+         date_from,
+         date_to,
+         adults,
+         childs,
+         remark,
+         itinerary_id,
+         assigned_to,
+         pickup_location,
+         drop_location,
+         currency
+       )
+       VALUES (
+         $1, $2, $3, $4, $5,
+         $6, $7, $8, $9, $10,
+         $11, $12, $13, $14, $15
+       )
+       RETURNING *`,
+      [
+        organization_id,
+        branch_id,
+        client,
+        quary_no,
+        travel_month.trim(),
+        date_from,
+        date_to,
+        adults,
+        childs,
+        remark || null,
+        itinerary_id || null,
+        assigned_to || null,
+        pickup_location?.trim() || null,
+        drop_location?.trim() || null,
+        currency?.toLowerCase() || "inr",
+      ],
+    );
+
+    const quary_id = result.rows[0].id;
+
+    // Insert destinations
+    for (const destination_id of unique_destinations) {
+      await db.query(
+        `INSERT INTO quary_destinations
+         (quary_id, destination_id)
+         VALUES ($1, $2)`,
+        [quary_id, destination_id],
+      );
+    }
+
+    const email_snapshot = await get_quary_email_snapshot(
+      db,
+      organization_id,
+      quary_id,
+    );
+    await queue_email_job(db, {
+      organization_id,
+      quary_id,
+      email_type: "quary_acknowledgement",
+      idempotency_key: `quary:${quary_id}:acknowledgement`,
+      recipient: email_snapshot.client.email,
+      payload: { snapshot: email_snapshot },
+    });
+
+    await db.query("COMMIT");
+
+    return res.status(201).json({
+      success: true,
+      message: "Quary created successfully.",
+      data: {
+        ...result.rows[0],
+        destination_ids: unique_destinations,
+      },
+    });
+  } catch (error) {
+    if (db) {
+      await db.query("ROLLBACK");
+    }
+
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  } finally {
+    if (db) {
+      db.release();
+    }
+  }
+};
+
+export const list_quaries = async (req, res) => {
+  const organization_id = req.user.organization_id;
+
+  try {
+    const result = await pool.query(
+      `SELECT
+         q.*,
+         b.branch_name,
+         c.name AS client_name,
+         c.phone AS client_phone,
+         c.email AS client_email,
+         c.client_type,
+         u.name AS assigned_user_name,
+         i.name AS itinerary_name,
+         (q.adults::bigint + q.childs) AS total_passengers,
+         (q.date_to - q.date_from + 1) AS total_days,
+         (q.date_to - q.date_from) AS total_nights
+       FROM quaries q
+       JOIN branches b ON b.id = q.branch_id
+         AND b.organization_id = q.organization_id
+       JOIN clients c ON c.id = q.client
+         AND c.organization_id = q.organization_id
+       LEFT JOIN users u ON u.id = q.assigned_to
+         AND u.organization_id = q.organization_id
+       LEFT JOIN itineraries i ON i.id = q.itinerary_id
+         AND i.organization_id = q.organization_id
+       WHERE q.organization_id = $1
+       ORDER BY q.created_at DESC`,
+      [organization_id],
+    );
+
+    const destinations = await pool.query(
+      `SELECT
+         qd.quary_id,
+         d.id AS destination_id,
+         d.title,
+         d.state,
+         d.country
+       FROM quary_destinations qd
+       JOIN quaries q ON q.id = qd.quary_id
+       JOIN destinations d ON d.id = qd.destination_id
+         AND d.organization_id = q.organization_id
+       WHERE q.organization_id = $1`,
+      [organization_id],
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Quaries fetched successfully.",
+      data: {
+        quaries: result.rows,
+        destinations: destinations.rows,
+      },
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const get_quary = async (req, res) => {
+  const { id } = req.params;
+
+  const organization_id = req.user.organization_id;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT
+         q.*,
+         b.branch_name,
+         u.name AS assigned_user_name,
+         (q.adults::bigint + q.childs) AS total_passengers,
+         (q.date_to - q.date_from + 1) AS total_days,
+         (q.date_to - q.date_from) AS total_nights
+       FROM quaries q
+       JOIN branches b ON b.id = q.branch_id
+         AND b.organization_id = q.organization_id
+       LEFT JOIN users u ON u.id = q.assigned_to
+         AND u.organization_id = q.organization_id
+       WHERE q.id = $1 AND q.organization_id = $2`,
+      [id, organization_id],
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found.",
+      });
+    }
+
+    const quary = result.rows[0];
+
+    const client = await pool.query(
+      `SELECT * FROM clients
+       WHERE id = $1 AND organization_id = $2`,
+      [quary.client, organization_id],
+    );
+
+    const itinerary = await pool.query(
+      `SELECT * FROM itineraries
+       WHERE id = $1 AND organization_id = $2`,
+      [quary.itinerary_id, organization_id],
+    );
+    let itinerary_data = itinerary.rows[0] || null;
+
+    if (itinerary_data) {
+      const itinerary_destinations = await pool.query(
+        `SELECT relationship.visit_order, d.*
+         FROM itinerary_destinations relationship
+         JOIN destinations d ON d.id = relationship.destination_id
+           AND d.organization_id = $2
+         WHERE relationship.itinerary_id = $1
+         ORDER BY relationship.visit_order`,
+        [itinerary_data.id, organization_id],
+      );
+      const itinerary_hotels = await pool.query(
+        `SELECT relationship.checkin_order, h.*
+         FROM itinerary_hotels relationship
+         JOIN hotels h ON h.id = relationship.hotel_id
+           AND h.organization_id = $2
+         WHERE relationship.itinerary_id = $1
+         ORDER BY relationship.checkin_order`,
+        [itinerary_data.id, organization_id],
+      );
+
+      itinerary_data = {
+        ...itinerary_data,
+        destinations: itinerary_destinations.rows,
+        hotels: itinerary_hotels.rows,
+      };
+    }
+
+    const destinations = await pool.query(
+      `SELECT d.*
+       FROM quary_destinations qd
+       JOIN quaries q ON q.id = qd.quary_id
+       JOIN destinations d ON d.id = qd.destination_id
+         AND d.organization_id = q.organization_id
+       WHERE qd.quary_id = $1
+       AND q.organization_id = $2`,
+      [id, organization_id],
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary fetched successfully.",
+      data: {
+        quary,
+        client: client.rows[0] || null,
+        itinerary: itinerary_data,
+        destinations: destinations.rows,
+      },
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const list_my_quaries = async (req, res) => {
+  const organization_id = req.user.organization_id;
+  const user_id = req.user.id;
+
+  try {
+    const result = await pool.query(
+      `SELECT
+         q.*,
+         c.name AS client_name,
+         c.phone AS client_phone,
+         c.email AS client_email,
+         i.name AS itinerary_name
+       FROM quaries q
+       JOIN clients c ON c.id = q.client
+         AND c.organization_id = q.organization_id
+       LEFT JOIN itineraries i ON i.id = q.itinerary_id
+         AND i.organization_id = q.organization_id
+       WHERE q.organization_id = $1
+       AND q.assigned_to = $2
+       ORDER BY q.created_at DESC`,
+      [organization_id, user_id],
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Quaries fetched successfully.",
+      data: result.rows,
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const list_client_quaries = async (req, res) => {
+  const { client_id } = req.params;
+
+  const organization_id = req.user.organization_id;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        client_id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid client ID.",
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT
+         q.*,
+         i.name AS itinerary_name,
+         u.name AS assigned_user_name
+       FROM quaries q
+       LEFT JOIN itineraries i ON i.id = q.itinerary_id
+         AND i.organization_id = q.organization_id
+       LEFT JOIN users u ON u.id = q.assigned_to
+         AND u.organization_id = q.organization_id
+       WHERE q.organization_id = $1
+       AND q.client = $2
+       ORDER BY q.created_at DESC`,
+      [organization_id, client_id],
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Client quaries fetched successfully.",
+      data: result.rows,
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const update_quary = async (req, res) => {
+  const { id } = req.params;
+
+  const {
+    travel_month,
+    date_from,
+    date_to,
+    adults,
+    childs,
+    remark,
+    pickup_location,
+    drop_location,
+    destination_ids,
+  } = req.body;
+
+  const organization_id = req.user.organization_id;
+
+  let db;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    if (
+      typeof travel_month !== "string" ||
+      !travel_month.trim() ||
+      travel_month.trim().length > 100
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid travel month.",
+      });
+    }
+
+    if (
+      typeof date_from !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date_from) ||
+      typeof date_to !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date_to) ||
+      date_to < date_from
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid travel dates.",
+      });
+    }
+
+    if (
+      Number.isNaN(Date.parse(date_from)) ||
+      Number.isNaN(Date.parse(date_to)) ||
+      new Date(date_from).toISOString().slice(0, 10) !== date_from ||
+      new Date(date_to).toISOString().slice(0, 10) !== date_to ||
+      date_from.startsWith("0000") ||
+      date_to.startsWith("0000")
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid calendar dates.",
+      });
+    }
+
+    if (!Number.isInteger(adults) || adults < 0 || adults > 2147483647) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid number of adults.",
+      });
+    }
+
+    if (!Number.isInteger(childs) || childs < 0 || childs > 2147483647) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid number of children.",
+      });
+    }
+
+    if (remark != null && typeof remark !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid remark.",
+      });
+    }
+
+    if (
+      pickup_location != null &&
+      (typeof pickup_location !== "string" ||
+        pickup_location.trim().length > 150)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup location.",
+      });
+    }
+
+    if (
+      drop_location != null &&
+      (typeof drop_location !== "string" || drop_location.trim().length > 150)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid drop location.",
+      });
+    }
+
+    if (
+      !Array.isArray(destination_ids) ||
+      !destination_ids.length ||
+      !destination_ids.every(
+        (id) =>
+          typeof id === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+            id,
+          ),
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid destination IDs.",
+      });
+    }
+
+    const unique_destinations = [
+      ...new Set(destination_ids.map((id) => id.toLowerCase())),
+    ];
+
+    db = await pool.connect();
+
+    await db.query("BEGIN");
+
+    // Check existing quary
+    const quary = await db.query(
+      `SELECT id, status, itinerary_id
+       FROM quaries
+       WHERE id = $1 AND organization_id = $2
+       FOR UPDATE`,
+      [id, organization_id],
+    );
+
+    if (!quary.rowCount) {
+      await db.query("ROLLBACK");
+
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found.",
+      });
+    }
+
+    if (quary.rows[0].status !== "pending") {
+      await db.query("ROLLBACK");
+
+      return res.status(409).json({
+        success: false,
+        message: "Only pending quaries can be updated.",
+      });
+    }
+
+    // Check travel date
+    const date_check = await db.query(
+      `SELECT $1::date >= CURRENT_DATE AS is_valid`,
+      [date_from],
+    );
+
+    if (!date_check.rows[0].is_valid) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "Travel date cannot be in the past.",
+      });
+    }
+
+    // Check destinations
+    const destinations = await db.query(
+      `SELECT id FROM destinations
+       WHERE organization_id = $1
+       AND id = ANY($2::uuid[])
+       AND status = 'active'
+       FOR SHARE`,
+      [organization_id, unique_destinations],
+    );
+
+    if (destinations.rowCount !== unique_destinations.length) {
+      await db.query("ROLLBACK");
+
+      return res.status(400).json({
+        success: false,
+        message: "One or more destinations are invalid.",
+      });
+    }
+
+    const result = await db.query(
+      `UPDATE quaries SET
+         travel_month = $1,
+         date_from = $2,
+         date_to = $3,
+         adults = $4,
+         childs = $5,
+         remark = $6,
+         pickup_location = $7,
+         drop_location = $8,
+         updated_at = NOW()
+       WHERE id = $9 AND organization_id = $10
+       RETURNING *`,
+      [
+        travel_month.trim(),
+        date_from,
+        date_to,
+        adults,
+        childs,
+        remark || null,
+        pickup_location?.trim() || null,
+        drop_location?.trim() || null,
+        id,
+        organization_id,
+      ],
+    );
+
+    // Remove old destination mappings
+    await db.query(
+      `DELETE FROM quary_destinations
+       WHERE quary_id = $1`,
+      [id],
+    );
+
+    // Insert new destination mappings
+    for (const destination_id of unique_destinations) {
+      await db.query(
+        `INSERT INTO quary_destinations
+         (quary_id, destination_id)
+         VALUES ($1, $2)`,
+        [id, destination_id],
+      );
+    }
+
+    await db.query("COMMIT");
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary updated successfully.",
+      data: {
+        ...result.rows[0],
+        destination_ids: unique_destinations,
+      },
+    });
+  } catch (error) {
+    if (db) {
+      await db.query("ROLLBACK");
+    }
+
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  } finally {
+    if (db) {
+      db.release();
+    }
+  }
+};
+
+export const assign_quary = async (req, res) => {
+  const { id } = req.params;
+  const { assigned_to } = req.body;
+
+  const organization_id = req.user.organization_id;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    if (
+      assigned_to !== null &&
+      (typeof assigned_to !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          assigned_to,
+        ))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid assigned user ID.",
+      });
+    }
+
+    if (assigned_to) {
+      const user = await pool.query(
+        `SELECT id FROM users
+         WHERE id = $1 AND organization_id = $2`,
+        [assigned_to, organization_id],
+      );
+
+      if (!user.rowCount) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid assigned user.",
+        });
+      }
+    }
+
+    const result = await pool.query(
+      `UPDATE quaries SET
+         assigned_to = $1,
+         updated_at = NOW()
+       WHERE id = $2
+       AND organization_id = $3
+       AND status IN ('pending', 'confirmed', 'ongoing')
+       RETURNING *`,
+      [assigned_to, id, organization_id],
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found or cannot be assigned.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary assignment updated successfully.",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const assign_quary_itinerary = async (req, res) => {
+  const { id } = req.params;
+  const { itinerary_id } = req.body;
+
+  const organization_id = req.user.organization_id;
+  let db;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    if (
+      itinerary_id !== null &&
+      (typeof itinerary_id !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          itinerary_id,
+        ))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid itinerary ID.",
+      });
+    }
+
+    db = await pool.connect();
+    await db.query("BEGIN");
+
+    const quary = await db.query(
+      `SELECT id FROM quaries
+       WHERE id = $1 AND organization_id = $2 AND status = 'pending'
+       FOR UPDATE`,
+      [id, organization_id],
+    );
+
+    if (!quary.rowCount) {
+      await db.query("ROLLBACK");
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found or cannot be updated.",
+      });
+    }
+
+    if (itinerary_id) {
+      const itinerary = await db.query(
+        `SELECT id FROM itineraries
+         WHERE id = $1
+         AND organization_id = $2
+         AND status = 'active'
+         FOR SHARE`,
+        [itinerary_id, organization_id],
+      );
+
+      if (!itinerary.rowCount) {
+        await db.query("ROLLBACK");
+        return res.status(400).json({
+          success: false,
+          message: "Invalid or inactive itinerary.",
+        });
+      }
+    }
+
+    const result = await db.query(
+      `UPDATE quaries SET
+         itinerary_id = $1,
+         updated_at = NOW()
+       WHERE id = $2
+       AND organization_id = $3
+       AND status = 'pending'
+       RETURNING *`,
+      [itinerary_id, id, organization_id],
+    );
+
+    if (!result.rowCount) {
+      await db.query("ROLLBACK");
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found or cannot be updated.",
+      });
+    }
+
+    if (itinerary_id) {
+      const waiting_job = await db.query(
+        `SELECT id, payload
+         FROM email_jobs
+         WHERE quary_id = $1
+           AND organization_id = $2
+           AND email_type = 'itinerary_followup'
+           AND status = 'waiting_itinerary'
+         FOR UPDATE`,
+        [id, organization_id],
+      );
+
+      if (waiting_job.rowCount) {
+        const current_snapshot = await get_quary_email_snapshot(
+          db,
+          organization_id,
+          id,
+        );
+        const previous_payload =
+          typeof waiting_job.rows[0].payload === "string"
+            ? JSON.parse(waiting_job.rows[0].payload)
+            : waiting_job.rows[0].payload;
+        const payment_snapshot = {
+          ...previous_payload.snapshot,
+          quary: {
+            ...previous_payload.snapshot.quary,
+            itinerary_id: current_snapshot.quary.itinerary_id,
+            itinerary_name: current_snapshot.quary.itinerary_name,
+          },
+        };
+        const itinerary_snapshot = await get_itinerary_pdf_snapshot(
+          db,
+          payment_snapshot,
+        );
+
+        if (!itinerary_snapshot.available) {
+          await db.query("ROLLBACK");
+          return res.status(400).json({
+            success: false,
+            message:
+              "Assigned itinerary destinations must match the quary destinations.",
+          });
+        }
+
+        await db.query(
+          `UPDATE email_jobs
+           SET payload = $1::jsonb,
+               status = 'pending',
+               next_attempt_at = NOW(),
+               locked_at = NULL
+           WHERE id = $2 AND organization_id = $3`,
+          [
+            JSON.stringify({
+              ...previous_payload,
+              snapshot: payment_snapshot,
+              itinerary_document: itinerary_snapshot.data,
+            }),
+            waiting_job.rows[0].id,
+            organization_id,
+          ],
+        );
+      }
+    }
+
+    await db.query("COMMIT");
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary itinerary updated successfully.",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    if (db) {
+      try {
+        await db.query("ROLLBACK");
+      } catch (rollback_error) {
+        console.error(rollback_error);
+      }
+    }
+
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  } finally {
+    if (db) {
+      db.release();
+    }
+  }
+};
+
+export const update_quary_price = async (req, res) => {
+  const { id } = req.params;
+
+  let { sub_total, discount = 0, tax_amount = 0, currency } = req.body;
+
+  const organization_id = req.user.organization_id;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    // Check existing quary
+    const quary = await pool.query(
+      `SELECT id, itinerary_id FROM quaries
+       WHERE id = $1
+       AND organization_id = $2
+       AND status = 'pending'
+       AND payment_method IS NULL
+       AND payment_status = 'partial'`,
+      [id, organization_id],
+    );
+
+    if (!quary.rowCount) {
+      return res.status(409).json({
+        success: false,
+        message: "Quary not found or pricing cannot be updated.",
+      });
+    }
+
+    // Get subtotal from itinerary if available
+    if (quary.rows[0].itinerary_id) {
+      const itinerary = await pool.query(
+        `SELECT base_price FROM itineraries
+         WHERE id = $1 AND organization_id = $2`,
+        [quary.rows[0].itinerary_id, organization_id],
+      );
+
+      if (!itinerary.rowCount) {
+        return res.status(404).json({
+          success: false,
+          message: "Itinerary not found.",
+        });
+      }
+
+      sub_total = itinerary.rows[0].base_price;
+    }
+
+    if (
+      !Number.isInteger(sub_total) ||
+      sub_total <= 0 ||
+      sub_total > 2147483647
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid subtotal.",
+      });
+    }
+
+    if (!Number.isInteger(discount) || discount < 0 || discount > sub_total) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid discount amount.",
+      });
+    }
+
+    if (
+      !Number.isInteger(tax_amount) ||
+      tax_amount < 0 ||
+      tax_amount > 2147483647
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid tax amount.",
+      });
+    }
+
+    if (
+      currency !== undefined &&
+      (typeof currency !== "string" || !/^[a-zA-Z]{3}$/.test(currency))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid currency.",
+      });
+    }
+
+    const final_amount = sub_total - discount + tax_amount;
+
+    if (final_amount <= 0 || final_amount > 2147483647) {
+      return res.status(400).json({
+        success: false,
+        message: "Final amount must be positive and within the allowed limit.",
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE quaries SET
+         sub_total = $1,
+         discount = $2,
+         tax_amount = NULLIF($3, 0),
+         final_amount = $4,
+         currency = COALESCE($5, currency),
+         updated_at = NOW()
+       WHERE id = $6
+       AND organization_id = $7
+       AND status = 'pending'
+       AND payment_method IS NULL
+       AND payment_status = 'partial'
+       AND itinerary_id IS NOT DISTINCT FROM $8::uuid
+       RETURNING *`,
+      [
+        sub_total,
+        discount,
+        tax_amount,
+        final_amount,
+        currency?.toLowerCase() || null,
+        id,
+        organization_id,
+        quary.rows[0].itinerary_id,
+      ],
+    );
+
+    if (!result.rowCount) {
+      return res.status(409).json({
+        success: false,
+        message: "Quary not found or pricing cannot be updated.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary pricing updated successfully.",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Internal Server Error.",
+    });
+  }
+};
+
+export const update_quary_status = async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const organization_id = req.user.organization_id;
+
+  try {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary ID.",
+      });
+    }
+
+    if (
+      !["pending", "confirmed", "ongoing", "completed", "cancelled"].includes(
+        status,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid quary status.",
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE quaries SET
+         status = $1,
+         updated_at = NOW()
+       WHERE id = $2 AND organization_id = $3
+       RETURNING *`,
+      [status, id, organization_id],
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: "Quary not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Quary status updated successfully.",
+      data: result.rows[0],
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Internal Server Error.",
+    });
+  }
+};
