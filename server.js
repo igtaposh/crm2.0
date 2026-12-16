@@ -62,6 +62,7 @@ app.use(
       "Authorization",
       "X-CSRF-Token",
       "Idempotency-Key",
+      "X-CRM",
     ],
   }),
 );

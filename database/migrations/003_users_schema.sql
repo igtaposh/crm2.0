@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     module VARCHAR(100) NOT NULL
-        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization, branches', 'invoices')),
+        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization, branches', 'invoices', 'permissions')),
     action VARCHAR(50) NOT NULL
         CHECK (action IN('create','read','update','delete')),
     description TEXT

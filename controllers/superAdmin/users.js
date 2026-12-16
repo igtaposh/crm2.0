@@ -116,7 +116,7 @@ export const create_admin_user = async (req, res) => {
 
     const actions = ["create", "read", "update", "delete"];
 
-    const modules = ["users", "branches", "organization"];
+    const modules = ["users", "branches", "organization","permissions" ];
     for (const module of modules) {
       for (const action of actions) {
         const { rows } = await db.query(

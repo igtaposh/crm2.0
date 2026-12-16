@@ -13,6 +13,8 @@ import {
   user_login,
   user_logout,
   verify_user_email,
+  create_permission,
+  delete_permission,
 } from "../../controllers/users/user.js";
 import {
   login_limiter,
@@ -40,6 +42,18 @@ router.get(
   authenticate,
   check_permission("users", "create"),
   list_permissions,
+);
+router.post(
+  "/permission/create",
+  authenticate,
+  check_permission("permissions", "create"),
+  create_permission,
+);
+router.delete(
+  "/permission/delete/:id",
+  authenticate,
+  check_permission("permissions", "delete"),
+  delete_permission,
 );
 router.get("/me", authenticate, list_user_profile);
 

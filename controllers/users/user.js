@@ -98,7 +98,7 @@ export const user_login = async (req, res) => {
 
     res.cookie("user_token", token, {
       httpOnly: true,
-      secure: true,
+      secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
       maxAge: 24 * 60 * 60 * 1000, // 1 day
     });
@@ -143,7 +143,11 @@ export const update_user_profile = async (req, res) => {
   const { password, name, password_hash, phone, designation } = req.body || {};
 
   try {
-    if (typeof password !== "string" || !password || Buffer.byteLength(password) > 72) {
+    if (
+      typeof password !== "string" ||
+      !password ||
+      Buffer.byteLength(password) > 72
+    ) {
       return res.status(400).json({
         success: false,
         message: "Current password is required and must be a string.",
@@ -640,12 +644,14 @@ export const list_user_profile = async (req, res) => {
       success: true,
       data: {
         ...user.rows[0],
-        permissions: (await pool.query(
-          `SELECT DISTINCT p.id, p.module, p.action
+        permissions: (
+          await pool.query(
+            `SELECT DISTINCT p.id, p.module, p.action
            FROM permissions p JOIN user_permissions up ON up.permission_id = p.id
            WHERE up.user_id = $1 AND p.organization_id = $2`,
-          [id, req.user.organization_id],
-        )).rows,
+            [id, req.user.organization_id],
+          )
+        ).rows,
       },
     });
   } catch (error) {
@@ -662,6 +668,85 @@ export const list_permissions = async (req, res) => {
     [req.user.organization_id],
   );
   return res.json({ success: true, data: rows });
+};
+
+export const create_permission = async (req, res) => {
+  const { module, action, description } = req.body;
+  const { organization_id } = req.user;
+  try {
+    if (
+      !module ||
+      ![
+        "hotels",
+        "clients",
+        "destinations",
+        "quaries",
+        "transports",
+        "policies",
+        "terms",
+        "payments",
+        "users",
+        "organization, branches",
+        "invoices",
+        "permissions",
+      ].includes(module)
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid module." });
+    }
+    if (!action || !["create", "read", "update", "delete"].includes(action)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid actions." });
+    }
+
+    const permission = await pool.query(
+      `SELECT id FROM permissions WHERE module = $1 AND action = $2 AND organization_id = $3`,
+      [module, action, organization_id],
+    );
+
+    if (permission.rowCount != 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid actions." });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO permissions (module, action, description,organization_id ) VALUES ( $1, $2, $3, $4) RETURNING *`,
+      [module, action, description || null, organization_id],
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Permission created successfully.",
+      data: rows[0],
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_permission = async (req, res) => {
+  const { organization_id } = req.user;
+  const permission_id = req.params.id;
+  try {
+    await pool.query(
+      `DELETE FROM permissions WHERE id = $1 AND organization_id = $2`,
+      [permission_id, organization_id],
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Permission deleted successfully.",
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Internal Server Error." });
+  }
 };
 
 // permission required
