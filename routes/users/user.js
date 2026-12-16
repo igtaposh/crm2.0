@@ -3,6 +3,7 @@ import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
   create_user,
   list_user_profile,
+  list_permissions,
   list_users,
   reset_user_password,
   sent_email_verification_otp,
@@ -34,7 +35,12 @@ router.post("/otp/sent", send_otp_limiter(), sent_email_verification_otp);
 router.patch("/otp/verify", verify_otp_limiter(), verify_user_email);
 
 router.patch("/reset/password", reset_user_password);
-
+router.get(
+  "/permissions",
+  authenticate,
+  check_permission("users", "create"),
+  list_permissions,
+);
 router.get("/me", authenticate, list_user_profile);
 
 router.post(

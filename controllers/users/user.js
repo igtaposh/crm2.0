@@ -638,13 +638,30 @@ export const list_user_profile = async (req, res) => {
     return res.status(200).json({
       message: "User profile fetched successfully.",
       success: true,
-      data: user.rows[0],
+      data: {
+        ...user.rows[0],
+        permissions: (await pool.query(
+          `SELECT DISTINCT p.id, p.module, p.action
+           FROM permissions p JOIN user_permissions up ON up.permission_id = p.id
+           WHERE up.user_id = $1 AND p.organization_id = $2`,
+          [id, req.user.organization_id],
+        )).rows,
+      },
     });
   } catch (error) {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
   }
+};
+
+// Employee creation accepts permission IDs from the current organization.
+export const list_permissions = async (req, res) => {
+  const { rows } = await pool.query(
+    "SELECT id, module, action FROM permissions WHERE organization_id = $1 ORDER BY module, action",
+    [req.user.organization_id],
+  );
+  return res.json({ success: true, data: rows });
 };
 
 // permission required

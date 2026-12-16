@@ -1,6 +1,6 @@
 # CRM 2.0 API
 
-The 111 routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to change it. Each path includes `/api`. Use HTTPS outside a local test environment.
+The 113 routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to change it. Each path includes `/api`. Use HTTPS outside a local test environment.
 
 ## Requests and responses
 
@@ -33,6 +33,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
+| `/api/admin/me` | GET | Super admin | — | — | — | Current administrator ID, email and type |
 | `/api/admin/login` | POST | Public | — | — | `password`: string (required)<br>`email`: email string (required) | Sign in and set the super admin cookie |
 | `/api/admin/logout` | POST | Super admin | — | — | — | Revoke administrator sessions and clear cookie |
 | `/api/admin/update/profile` | PATCH | Super admin | — | — | `email`: email string (required)<br>`password`: string (required) | Confirm the password and set the email |
@@ -76,6 +77,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 | `/api/user/otp/sent` | POST | Public | — | — | `email`: email string (required)<br>`type`: verify / reset (required) | Send a verification or reset code |
 | `/api/user/otp/verify` | PATCH | Public | — | — | `otp`: six-digit string (required)<br>`email`: email string (required)<br>`type`: verify / reset (required) | Verify a code and return a reset token for reset only |
 | `/api/user/reset/password` | PATCH | Public | — | — | `reset_token`: string (required)<br>`password`: string (required) | Reset user password |
+| `/api/user/permissions` | GET | User · users.create | — | — | — | Organization permission IDs, modules and actions for employee creation |
 | `/api/user/me` | GET | User | — | — | — | Get the signed-in user |
 | `/api/user/create` | POST | User · users.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`password_hash`: string (required)<br>`role`: admin / user / sales / service / accounts / etc (required)<br>`designation`: string (optional)<br>`permissions`: UUID[] (required) | Create an employee and assign organization permissions |
 | `/api/user/all` | GET | User · users.read | — | — | — | List users |
@@ -556,3 +558,5 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 | `/api/invoice/payment/:payment_no` | GET | User · invoices.read | `payment_no`: string (required) | — | — | Find an invoice by payment number |
 | `/api/invoice/quary/:quary_id` | GET | User · invoices.read | `quary_id`: UUID (required) | — | — | Get quary invoices |
 | `/api/invoice/client/:client_id` | GET | User · invoices.read | `client_id`: UUID (required) | — | — | Get client invoices |
+
+The user profile includes permissions as an array of assigned id, module and action records.

@@ -19,6 +19,10 @@ const router = express.Router();
 
 router.post("/login", login_limiter(), super_admin_login);
 
+router.get("/me", authenticate, super_admin_only, (req, res) => {
+  return res.json({ success: true, data: req.user });
+});
+
 router.post("/logout", authenticate, super_admin_only, super_admin_logout);
 
 router.patch(
