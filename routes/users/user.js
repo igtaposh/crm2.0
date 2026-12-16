@@ -40,7 +40,7 @@ router.patch("/reset/password", reset_user_password);
 router.get(
   "/permissions",
   authenticate,
-  check_permission("users", "create"),
+  check_permission("permissions", "read"),
   list_permissions,
 );
 router.post(

@@ -116,7 +116,7 @@ export const create_admin_user = async (req, res) => {
 
     const actions = ["create", "read", "update", "delete"];
 
-    const modules = ["users", "branches", "organization","permissions" ];
+    const modules = ["users", "branches", "organization", "permissions"];
     for (const module of modules) {
       for (const action of actions) {
         const { rows } = await db.query(
@@ -138,6 +138,7 @@ export const create_admin_user = async (req, res) => {
     });
   } catch (error) {
     if (db) await db.query("ROLLBACK");
+    console.log(error);
     return res
       .status(500)
       .json({ success: false, message: "Internal server error." });

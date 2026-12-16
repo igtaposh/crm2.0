@@ -709,7 +709,7 @@ export const create_permission = async (req, res) => {
     if (permission.rowCount != 0) {
       return res
         .status(400)
-        .json({ success: false, message: "Invalid actions." });
+        .json({ success: false, message: "Combination already exists." });
     }
 
     const { rows } = await pool.query(
