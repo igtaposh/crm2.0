@@ -193,10 +193,9 @@ export const generate_itinerary_pdf = async (data) => {
         .font("Helvetica-Bold")
         .fontSize(12)
         .fillColor(secondary)
-        .text(
-          `${destination.visit_order}. ${destination.title}`,
-          { width: content_width },
-        );
+        .text(`${destination.visit_order}. ${destination.title}`, {
+          width: content_width,
+        });
       const location = [destination.state, destination.country]
         .filter(Boolean)
         .join(", ");
@@ -315,7 +314,11 @@ export const generate_itinerary_pdf = async (data) => {
       .filter(Boolean)
       .join(" | ");
 
-    for (let index = pages.start; index < pages.start + pages.count; index += 1) {
+    for (
+      let index = pages.start;
+      index < pages.start + pages.count;
+      index += 1
+    ) {
       doc.switchToPage(index);
       const bottom_margin = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;

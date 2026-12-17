@@ -1345,6 +1345,8 @@ export const update_quary_status = async (req, res) => {
 
   const organization_id = req.user.organization_id;
 
+  let db;
+
   try {
     if (
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -1368,31 +1370,64 @@ export const update_quary_status = async (req, res) => {
       });
     }
 
-    const result = await pool.query(
-      `UPDATE quaries SET
-         status = $1,
-         updated_at = NOW()
-       WHERE id = $2 AND organization_id = $3
-       RETURNING *`,
-      [status, id, organization_id],
+    db = await pool.connect();
+    await db.query("BEGIN");
+
+    // Lock this enquiry so simultaneous requests cannot queue the same change twice.
+    const current = await db.query(
+      `SELECT * FROM quaries
+       WHERE id = $1 AND organization_id = $2
+       FOR UPDATE`,
+      [id, organization_id],
     );
 
-    if (!result.rowCount) {
+    if (!current.rowCount) {
+      await db.query("ROLLBACK");
       return res.status(404).json({
         success: false,
         message: "Quary not found.",
       });
     }
 
+    let quary = current.rows[0];
+    if (quary.status !== status) {
+      const result = await db.query(
+        `UPDATE quaries SET status = $1, updated_at = NOW()
+         WHERE id = $2 AND organization_id = $3
+         RETURNING *`,
+        [status, id, organization_id],
+      );
+      quary = result.rows[0];
+
+      if (["confirmed", "completed", "cancelled"].includes(status)) {
+        const snapshot = await get_quary_email_snapshot(db, organization_id, id);
+        if (snapshot.client.email) {
+          await queue_email_job(db, {
+            organization_id,
+            quary_id: id,
+            email_type: "quary_status",
+            idempotency_key: `quary_status:${id}:${status}:${randomUUID()}`,
+            recipient: snapshot.client.email,
+            payload: { snapshot },
+          });
+        }
+      }
+    }
+
+    await db.query("COMMIT");
+
     return res.status(200).json({
       success: true,
       message: "Quary status updated successfully.",
-      data: result.rows[0],
+      data: quary,
     });
   } catch (error) {
+    if (db) await db.query("ROLLBACK");
     return res.status(500).json({
       success: false,
       message: "Internal Server Error.",
     });
+  } finally {
+    db?.release();
   }
 };

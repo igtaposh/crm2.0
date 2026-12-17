@@ -21,7 +21,7 @@ For your login credentials, please contact your organization's administrator or 
 Warm regards,
 The ${organization.name} Team`;
   const { error } = await resend.emails.send({
-    from: process.env.OTP_EMAIL_FROM || "verify@resend.dev",
+    from: process.env.EMAIL_FROM || "verify@resend.dev",
     to: [user.email],
     subject: `Welcome to ${organization.name}`,
     text,

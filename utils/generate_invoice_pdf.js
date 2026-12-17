@@ -7,7 +7,9 @@ export const generate_invoice_pdf = async (data) => {
   const quary = data.quary || {};
   const invoice = data.invoice || {};
   const fulfilled_by = data.fulfield_by || data.fulfilled_by || {};
-  const currency = String(invoice.currency || quary.currency || "INR").toUpperCase();
+  const currency = String(
+    invoice.currency || quary.currency || "INR",
+  ).toUpperCase();
 
   const format_amount = (value) => {
     const amount = Number(value || 0);
@@ -141,7 +143,10 @@ export const generate_invoice_pdf = async (data) => {
     section("PAYMENT DETAILS");
     const rows = [
       ["Package total", quary.final_amount],
-      ["Previous amount received", data.payment_summary?.previous_total_received],
+      [
+        "Previous amount received",
+        data.payment_summary?.previous_total_received,
+      ],
       ["Payment received", invoice.amount],
       ["Total received at this payment", data.payment_summary?.total_received],
       ["Outstanding balance", invoice.due_amount],
@@ -211,7 +216,11 @@ export const generate_invoice_pdf = async (data) => {
       .filter(Boolean)
       .join(" | ");
 
-    for (let index = pages.start; index < pages.start + pages.count; index += 1) {
+    for (
+      let index = pages.start;
+      index < pages.start + pages.count;
+      index += 1
+    ) {
       doc.switchToPage(index);
       const bottom_margin = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;

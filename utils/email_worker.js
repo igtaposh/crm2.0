@@ -6,6 +6,7 @@ import {
   create_itinerary_followup_email,
   create_payment_email,
   create_quary_acknowledgement_email,
+  create_quary_status_email,
 } from "./customer_email_templates.js";
 
 const claim_next_email_job = async (db) => {
@@ -77,6 +78,8 @@ const build_email = async (job) => {
 
   if (job.email_type === "quary_acknowledgement") {
     email = create_quary_acknowledgement_email(snapshot);
+  } else if (job.email_type === "quary_status") {
+    email = create_quary_status_email(snapshot);
   } else if (job.email_type === "first_payment") {
     const invoice_pdf = await generate_invoice_pdf(snapshot);
     attachments.push(
@@ -163,7 +166,9 @@ const record_email_job_error = async (db, job, error, terminal = false) => {
       ? new Date(Date.now() + retry_delay_seconds * 1000)
       : new Date();
   const message =
-    error instanceof Error ? error.message.slice(0, 1000) : "Email delivery failed.";
+    error instanceof Error
+      ? error.message.slice(0, 1000)
+      : "Email delivery failed.";
 
   await db.query(
     `UPDATE email_jobs

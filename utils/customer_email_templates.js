@@ -110,7 +110,9 @@ const duration_text = (quary) => {
 
 export const create_quary_acknowledgement_email = (snapshot) => {
   const { organization, branch, client, representative, quary } = snapshot;
-  const destinations = quary.destinations.map((destination) => destination.title);
+  const destinations = quary.destinations.map(
+    (destination) => destination.title,
+  );
   const pricing =
     quary.final_amount == null
       ? ""
@@ -247,6 +249,47 @@ export const create_itinerary_followup_email = (snapshot) => {
       title: "Your travel itinerary is ready",
       content,
       footer,
+    }),
+  };
+};
+
+export const create_quary_status_email = (snapshot) => {
+  const { organization, branch, client, quary } = snapshot;
+  let title;
+  let message;
+
+  if (quary.status === "confirmed") {
+    title = "Your booking is confirmed";
+    message = "We’re looking forward to your trip! Please check the details below and contact our team if anything needs to change.";
+  } else if (quary.status === "completed") {
+    title = "Thank you for travelling with us";
+    message = "We hope you enjoyed your trip. Thank you for trusting us with your travel plans. We’d love to hear what you enjoyed and what we could do better next time.";
+  } else if (quary.status === "cancelled") {
+    title = "Your booking has been cancelled";
+    message = "We’re sorry your trip couldn’t go ahead as planned. If you have questions about the cancellation or would like to explore other dates, our team is here to help.";
+  } else {
+    throw new Error("Unsupported quary status for customer email.");
+  }
+
+  const destinations = quary.destinations.map((destination) => destination.title);
+  const content = `
+    <p style="margin:0 0 14px;font-size:16px;line-height:1.7;">Dear ${escape_html(client.name)},</p>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#526574;">${message}</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+      ${row("Reference", quary.quary_no)}
+      ${row("Package", quary.itinerary_name)}
+      ${row("Destinations", destinations.join(", "))}
+      ${row("Start date", format_date(quary.date_from))}
+      ${row("End date", format_date(quary.date_to))}
+    </table>`;
+
+  return {
+    subject: `${title} | ${quary.quary_no}`,
+    html: shell({
+      organization_name: organization.name,
+      title,
+      content,
+      footer: contact_line(organization, branch),
     }),
   };
 };
