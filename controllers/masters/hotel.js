@@ -1,3 +1,4 @@
+import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
@@ -243,48 +244,53 @@ export const create_hotel = async (req, res) => {
       branch_id,
     });
 
-    const result = await pool.query(
-      `INSERT INTO hotels
-       (
-         organization_id,
-         branch_id,
-         destinations,
-         vendor,
-         name,
-         slug,
-         phone,
-         stars,
-         cover_image_link,
-         images_link,
-         price_valid_from,
-         price_valid_to,
-         base_price,
-         currency,
-         description
-       )
-       VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7, $8, $9, $10::jsonb,
-         $11, $12, $13, $14, $15
-       )
-       RETURNING *`,
-      [
-        organization_id,
-        branch_id || null,
-        destinations,
-        vendor,
-        name.trim(),
-        slug,
-        phone || null,
-        stars,
-        cover_image_link,
-        JSON.stringify(images_link || []),
-        price_valid_from,
-        price_valid_to,
-        base_price ?? 0,
-        currency?.toLowerCase() || "inr",
-        description || null,
-      ],
+    const result = await save_with_images(
+      req,
+      "hotels",
+      (db, cover, gallery) =>
+        db.query(
+          `INSERT INTO hotels
+           (
+             organization_id,
+             branch_id,
+             destinations,
+             vendor,
+             name,
+             slug,
+             phone,
+             stars,
+             cover_image_link,
+             images_link,
+             price_valid_from,
+             price_valid_to,
+             base_price,
+             currency,
+             description
+           )
+           VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10::jsonb,
+             $11, $12, $13, $14, $15
+           )
+           RETURNING *`,
+          [
+            organization_id,
+            branch_id || null,
+            destinations,
+            vendor,
+            name.trim(),
+            slug,
+            phone || null,
+            stars,
+            cover,
+            JSON.stringify(gallery),
+            price_valid_from,
+            price_valid_to,
+            base_price ?? 0,
+            currency?.toLowerCase() || "inr",
+            description || null,
+          ],
+        ),
     );
 
     return res.status(201).json({
@@ -293,6 +299,9 @@ export const create_hotel = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
+
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
@@ -461,7 +470,6 @@ export const update_hotel = async (req, res) => {
       !destinations ||
       !vendor ||
       !name ||
-      !cover_image_link ||
       !price_valid_from ||
       !price_valid_to
     ) {
@@ -530,8 +538,9 @@ export const update_hotel = async (req, res) => {
     }
 
     if (
-      typeof cover_image_link !== "string" ||
-      !/^https?:\/\/[^\s]+$/i.test(cover_image_link)
+      cover_image_link !== undefined &&
+      (typeof cover_image_link !== "string" ||
+        !/^https?:\/\/[^\s]+$/i.test(cover_image_link))
     ) {
       return res.status(400).json({
         success: false,
@@ -725,39 +734,44 @@ export const update_hotel = async (req, res) => {
       });
     }
 
-    const result = await pool.query(
-      `UPDATE hotels SET
-         branch_id = $1,
-         destinations = $2,
-         vendor = $3,
-         name = $4,
-         slug = $5,
-         phone = $6,
-         stars = $7,
-         cover_image_link = $8,
-         images_link = $9::jsonb,
-         price_valid_from = $10,
-         price_valid_to = $11,
-         description = $12,
-         updated_at = NOW()
-       WHERE id = $13 AND organization_id = $14
-       RETURNING *`,
-      [
-        branch_id || null,
-        destinations,
-        vendor,
-        name.trim(),
-        slug,
-        phone || null,
-        stars,
-        cover_image_link,
-        JSON.stringify(images_link || []),
-        price_valid_from,
-        price_valid_to,
-        description || null,
-        id,
-        organization_id,
-      ],
+    const result = await save_with_images(
+      req,
+      "hotels",
+      (db, cover, gallery) =>
+        db.query(
+          `UPDATE hotels SET
+             branch_id = $1,
+             destinations = $2,
+             vendor = $3,
+             name = $4,
+             slug = $5,
+             phone = $6,
+             stars = $7,
+             cover_image_link = $8,
+             images_link = $9::jsonb,
+             price_valid_from = $10,
+             price_valid_to = $11,
+             description = $12,
+             updated_at = NOW()
+           WHERE id = $13 AND organization_id = $14
+           RETURNING *`,
+          [
+            branch_id || null,
+            destinations,
+            vendor,
+            name.trim(),
+            slug,
+            phone || null,
+            stars,
+            cover,
+            JSON.stringify(gallery),
+            price_valid_from,
+            price_valid_to,
+            description || null,
+            id,
+            organization_id,
+          ],
+        ),
     );
 
     if (!result.rowCount) {
@@ -773,6 +787,9 @@ export const update_hotel = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
+
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });

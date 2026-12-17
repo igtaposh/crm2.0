@@ -1,3 +1,4 @@
+import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
@@ -266,57 +267,62 @@ export const create_transport = async (req, res) => {
       branch_id,
     });
 
-    const result = await pool.query(
-      `INSERT INTO transports
-       (
-         organization_id,
-         branch_id,
-         operator,
-         vehicle_type,
-         vehicle_name,
-         slug,
-         vehicle_number,
-         location,
-         destination_from,
-         destination_to,
-         phone,
-         stars,
-         cover_image_link,
-         images_link,
-         price_valid_from,
-         price_valid_to,
-         base_price,
-         currency,
-         description
-       )
-       VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7, $8, $9, $10,
-         $11, $12, $13, $14::jsonb, $15,
-         $16, $17, $18, $19
-       )
-       RETURNING *`,
-      [
-        organization_id,
-        branch_id || null,
-        operator,
-        vehicle_type.trim(),
-        vehicle_name.trim(),
-        slug,
-        vehicle_number.trim().toUpperCase(),
-        location || null,
-        destination_from || null,
-        destination_to || null,
-        phone || null,
-        stars ?? 0,
-        cover_image_link,
-        JSON.stringify(images_link || []),
-        price_valid_from,
-        price_valid_to,
-        base_price ?? 0,
-        currency?.toLowerCase() || "inr",
-        description || null,
-      ],
+    const result = await save_with_images(
+      req,
+      "transports",
+      (db, cover, gallery) =>
+        db.query(
+          `INSERT INTO transports
+           (
+             organization_id,
+             branch_id,
+             operator,
+             vehicle_type,
+             vehicle_name,
+             slug,
+             vehicle_number,
+             location,
+             destination_from,
+             destination_to,
+             phone,
+             stars,
+             cover_image_link,
+             images_link,
+             price_valid_from,
+             price_valid_to,
+             base_price,
+             currency,
+             description
+           )
+           VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14::jsonb, $15,
+             $16, $17, $18, $19
+           )
+           RETURNING *`,
+          [
+            organization_id,
+            branch_id || null,
+            operator,
+            vehicle_type.trim(),
+            vehicle_name.trim(),
+            slug,
+            vehicle_number.trim().toUpperCase(),
+            location || null,
+            destination_from || null,
+            destination_to || null,
+            phone || null,
+            stars ?? 0,
+            cover,
+            JSON.stringify(gallery),
+            price_valid_from,
+            price_valid_to,
+            base_price ?? 0,
+            currency?.toLowerCase() || "inr",
+            description || null,
+          ],
+        ),
     );
 
     return res.status(201).json({
@@ -325,6 +331,9 @@ export const create_transport = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
+
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
@@ -495,8 +504,7 @@ export const update_transport = async (req, res) => {
       !operator ||
       !vehicle_type ||
       !vehicle_name ||
-      !vehicle_number ||
-      !cover_image_link
+      !vehicle_number
     ) {
       return res.status(400).json({
         success: false,
@@ -608,8 +616,9 @@ export const update_transport = async (req, res) => {
     }
 
     if (
-      typeof cover_image_link !== "string" ||
-      !/^https?:\/\/[^\s]+$/i.test(cover_image_link)
+      cover_image_link !== undefined &&
+      (typeof cover_image_link !== "string" ||
+        !/^https?:\/\/[^\s]+$/i.test(cover_image_link))
     ) {
       return res.status(400).json({
         success: false,
@@ -699,43 +708,48 @@ export const update_transport = async (req, res) => {
       });
     }
 
-    const result = await pool.query(
-      `UPDATE transports SET
-         branch_id = $1,
-         operator = $2,
-         vehicle_type = $3,
-         vehicle_name = $4,
-         slug = $5,
-         vehicle_number = $6,
-         location = $7,
-         destination_from = $8,
-         destination_to = $9,
-         phone = $10,
-         stars = $11,
-         cover_image_link = $12,
-         images_link = $13::jsonb,
-         description = $14,
-         updated_at = NOW()
-       WHERE id = $15 AND organization_id = $16
-       RETURNING *`,
-      [
-        branch_id || null,
-        operator,
-        vehicle_type.trim(),
-        vehicle_name.trim(),
-        slug,
-        vehicle_number.trim().toUpperCase(),
-        location || null,
-        destination_from || null,
-        destination_to || null,
-        phone || null,
-        stars,
-        cover_image_link,
-        JSON.stringify(images_link || []),
-        description || null,
-        id,
-        organization_id,
-      ],
+    const result = await save_with_images(
+      req,
+      "transports",
+      (db, cover, gallery) =>
+        db.query(
+          `UPDATE transports SET
+             branch_id = $1,
+             operator = $2,
+             vehicle_type = $3,
+             vehicle_name = $4,
+             slug = $5,
+             vehicle_number = $6,
+             location = $7,
+             destination_from = $8,
+             destination_to = $9,
+             phone = $10,
+             stars = $11,
+             cover_image_link = $12,
+             images_link = $13::jsonb,
+             description = $14,
+             updated_at = NOW()
+           WHERE id = $15 AND organization_id = $16
+           RETURNING *`,
+          [
+            branch_id || null,
+            operator,
+            vehicle_type.trim(),
+            vehicle_name.trim(),
+            slug,
+            vehicle_number.trim().toUpperCase(),
+            location || null,
+            destination_from || null,
+            destination_to || null,
+            phone || null,
+            stars,
+            cover,
+            JSON.stringify(gallery),
+            description || null,
+            id,
+            organization_id,
+          ],
+        ),
     );
 
     if (!result.rowCount) {
@@ -751,6 +765,9 @@ export const update_transport = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
+
     return res.status(500).json({
       success: false,
       message: "Internal Server Error.",

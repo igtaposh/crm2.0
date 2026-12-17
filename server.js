@@ -6,6 +6,8 @@ import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import pool, { initializeDatabase } from "./config/db.js";
 import { start_email_worker } from "./utils/email_worker.js";
+import imageRoutes from "./routes/image_upload.js";
+import { start_image_cleanup } from "./utils/image_cleanup.js";
 
 import adminRoutes from "./routes/superAdmin/auth.js";
 import adminOrganizationRoutes from "./routes/superAdmin/organization.js";
@@ -111,6 +113,7 @@ app.get("/api/health", async (req, res) => {
 app.use("/api/admin", adminRoutes);
 app.use("/api/admin/organization", adminOrganizationRoutes);
 app.use("/api/admin/user", adminUserRoutes);
+app.use("/api/images", imageRoutes);
 app.use("/api/user", userRoutes);
 app.use("/api/organization", organizationRoutes);
 app.use("/api/destination", destinationRoutes);
@@ -148,6 +151,7 @@ const start_server = async () => {
 
     await initializeDatabase();
     start_email_worker();
+    start_image_cleanup();
 
     app.listen(PORT, () => {
       console.log(`Server listening on port ${PORT}`);

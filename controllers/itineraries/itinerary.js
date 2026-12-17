@@ -1,3 +1,4 @@
+import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
@@ -495,57 +496,63 @@ export const create_itinerary = async (req, res) => {
     await db.query("BEGIN");
     transaction_started = true;
 
-    const result = await db.query(
-      `INSERT INTO itineraries
-       (
-         organization_id,
-         branch_id,
-         user_id,
-         transport,
-         policy,
-         term,
-         name,
-         slug,
-         start_date,
-         end_date,
-         adults,
-         childs,
-         cover_image_link,
-         images_link,
-         notes,
-         base_price,
-         currency,
-         inclusions,
-         exclusions
-       )
-       VALUES (
-         $1, $2, $3, $4, $5, $6,
-         $7, $8, $9, $10, $11, $12,
-         $13, $14::jsonb, $15, $16, $17,
-         $18::jsonb, $19::jsonb
-       )
-       RETURNING *`,
-      [
-        organization_id,
-        branch_id,
-        user_id,
-        transport || null,
-        policy || null,
-        term || null,
-        name.trim(),
-        slug,
-        start_date,
-        end_date,
-        adults,
-        childs,
-        cover_image_link || null,
-        JSON.stringify(images_link || []),
-        notes || null,
-        base_price ?? 0,
-        currency?.toLowerCase() || "inr",
-        JSON.stringify(inclusions || []),
-        JSON.stringify(exclusions || []),
-      ],
+    const result = await save_with_images(
+      req,
+      "itineraries",
+      (db, cover, gallery) =>
+        db.query(
+          `INSERT INTO itineraries
+           (
+             organization_id,
+             branch_id,
+             user_id,
+             transport,
+             policy,
+             term,
+             name,
+             slug,
+             start_date,
+             end_date,
+             adults,
+             childs,
+             cover_image_link,
+             images_link,
+             notes,
+             base_price,
+             currency,
+             inclusions,
+             exclusions
+           )
+           VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12,
+             $13, $14::jsonb, $15, $16, $17,
+             $18::jsonb, $19::jsonb
+           )
+           RETURNING *`,
+          [
+            organization_id,
+            branch_id,
+            user_id,
+            transport || null,
+            policy || null,
+            term || null,
+            name.trim(),
+            slug,
+            start_date,
+            end_date,
+            adults,
+            childs,
+            cover,
+            JSON.stringify(gallery),
+            notes || null,
+            base_price ?? 0,
+            currency?.toLowerCase() || "inr",
+            JSON.stringify(inclusions || []),
+            JSON.stringify(exclusions || []),
+          ],
+        ),
+      db,
     );
 
     const itinerary = result.rows[0];
@@ -594,6 +601,9 @@ export const create_itinerary = async (req, res) => {
         console.error(rollback_error);
       }
     }
+
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
@@ -1424,49 +1434,55 @@ export const update_itinerary = async (req, res) => {
       });
     }
 
-    const result = await db.query(
-      `UPDATE itineraries SET
-         branch_id = $1,
-         transport = $2,
-         policy = $3,
-         term = $4,
-         name = $5,
-         slug = $6,
-         start_date = $7,
-         end_date = $8,
-         adults = $9,
-         childs = $10,
-         cover_image_link = $11,
-         images_link = $12::jsonb,
-         notes = $13,
-         base_price = $14,
-         currency = $15,
-         inclusions = $16::jsonb,
-         exclusions = $17::jsonb,
-         updated_at = NOW()
-       WHERE id = $18 AND organization_id = $19
-       RETURNING *`,
-      [
-        branch_id,
-        transport || null,
-        policy || null,
-        term || null,
-        name.trim(),
-        slug,
-        start_date,
-        end_date,
-        adults,
-        childs,
-        cover_image_link || null,
-        JSON.stringify(images_link || []),
-        notes || null,
-        new_base_price,
-        new_currency,
-        JSON.stringify(inclusions || []),
-        JSON.stringify(exclusions || []),
-        id,
-        organization_id,
-      ],
+    const result = await save_with_images(
+      req,
+      "itineraries",
+      (db, cover, gallery) =>
+        db.query(
+          `UPDATE itineraries SET
+             branch_id = $1,
+             transport = $2,
+             policy = $3,
+             term = $4,
+             name = $5,
+             slug = $6,
+             start_date = $7,
+             end_date = $8,
+             adults = $9,
+             childs = $10,
+             cover_image_link = $11,
+             images_link = $12::jsonb,
+             notes = $13,
+             base_price = $14,
+             currency = $15,
+             inclusions = $16::jsonb,
+             exclusions = $17::jsonb,
+             updated_at = NOW()
+           WHERE id = $18 AND organization_id = $19
+           RETURNING *`,
+          [
+            branch_id,
+            transport || null,
+            policy || null,
+            term || null,
+            name.trim(),
+            slug,
+            start_date,
+            end_date,
+            adults,
+            childs,
+            cover,
+            JSON.stringify(gallery),
+            notes || null,
+            new_base_price,
+            new_currency,
+            JSON.stringify(inclusions || []),
+            JSON.stringify(exclusions || []),
+            id,
+            organization_id,
+          ],
+        ),
+      db,
     );
 
     await db.query(
@@ -1518,6 +1534,9 @@ export const update_itinerary = async (req, res) => {
         console.error(rollback_error);
       }
     }
+
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });

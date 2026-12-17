@@ -1,3 +1,4 @@
+import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
@@ -162,39 +163,44 @@ export const create_destination = async (req, res) => {
       branch_id,
     });
 
-    const result = await pool.query(
-      `INSERT INTO destinations
-       (
-         organization_id,
-         branch_id,
-         title,
-         slug,
-         state,
-         country,
-         latitude,
-         longitude,
-         description,
-         cover_image_link,
-         images_link,
-         notes
-       )
-       VALUES ($1, $2, $3, $4, $5, $6,
-               $7, $8, $9, $10, $11::jsonb, $12)
-       RETURNING *`,
-      [
-        organization_id,
-        branch_id || null,
-        title.trim(),
-        slug,
-        state.trim(),
-        country?.trim() || "india",
-        String(latitude).trim(),
-        String(longitude).trim(),
-        description.trim(),
-        cover_image_link,
-        JSON.stringify(images_link || []),
-        notes || null,
-      ],
+    const result = await save_with_images(
+      req,
+      "destinations",
+      (db, cover, gallery) =>
+        db.query(
+          `INSERT INTO destinations
+           (
+             organization_id,
+             branch_id,
+             title,
+             slug,
+             state,
+             country,
+             latitude,
+             longitude,
+             description,
+             cover_image_link,
+             images_link,
+             notes
+           )
+           VALUES ($1, $2, $3, $4, $5, $6,
+                   $7, $8, $9, $10, $11::jsonb, $12)
+           RETURNING *`,
+          [
+            organization_id,
+            branch_id || null,
+            title.trim(),
+            slug,
+            state.trim(),
+            country?.trim() || "india",
+            String(latitude).trim(),
+            String(longitude).trim(),
+            description.trim(),
+            cover,
+            JSON.stringify(gallery),
+            notes || null,
+          ],
+        ),
     );
 
     return res.status(201).json({
@@ -203,6 +209,9 @@ export const create_destination = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
+
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
@@ -547,13 +556,18 @@ export const update_destination = async (req, res) => {
 
     values.push(id, organization_id);
 
-    const result = await pool.query(
-      `UPDATE destinations
-       SET ${fields.join(", ")}
-       WHERE id = $${values.length - 1}
-       AND organization_id = $${values.length}
-       RETURNING *`,
-      values,
+    const result = await save_with_images(
+      req,
+      "destinations",
+      (db) =>
+        db.query(
+          `UPDATE destinations
+           SET ${fields.join(", ")}
+           WHERE id = $${values.length - 1}
+           AND organization_id = $${values.length}
+           RETURNING *`,
+          values,
+        ),
     );
 
     if (!result.rowCount) {
@@ -569,6 +583,8 @@ export const update_destination = async (req, res) => {
       data: result.rows[0],
     });
   } catch (error) {
+    if (error instanceof ImageError)
+      return res.status(error.status).json({ success: false, message: error.message });
 
     return res.status(error.code === "23505" ? 409 : 500).json({
       success: false,

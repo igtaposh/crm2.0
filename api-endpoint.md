@@ -1,6 +1,6 @@
 # CRM 2.0 API
 
-The 113 routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to change it. Each path includes `/api`. Use HTTPS outside a local test environment.
+The routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to change it. Each path includes `/api`. Use HTTPS outside a local test environment.
 
 ## Requests and responses
 
@@ -14,6 +14,15 @@ The 113 routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` 
 - Dates use calendar days. Use distinct IDs in itinerary arrays in visit and check-in order. Pass `[]` for no hotels. On itinerary update, send the current base price before the selected hotel difference. Use dedicated price routes for catalog changes.
 - Payment requests require a fresh UUID in the JSON field `idempotency_key`. Reuse that key with the same quary and payment details for a retry. Conflicting amounts, methods, notes or directions return 409. The header alone is insufficient. Use `partial` for a remaining balance, `paid` or `completed` to settle and `refunded` for a debit.
 - A first credit queues an invoice and an itinerary when available. Missing itinerary details can produce a later follow-up. Later credits queue an invoice only. Refunds do not create invoices.
+
+## Signed images
+
+Set the four backend Cloudinary variables in `.env.example` in the server environment. Use a **signed** upload preset that permits JPEG, PNG and WebP up to 5 MiB, with no folder or public ID override. Disable the former unsigned CRM preset in Cloudinary. The server needs permission to read upload presets and resources and to destroy images. The browser needs only the existing CRM API base URL.
+
+1. POST JSON to `/api/images/signature` with `purpose` set to `destinations`, `hotels`, `transports` or `itineraries`. Include the target UUID as `record_id` for edits only. The route checks the corresponding create or update permission (itineraries use `quaries`). The limit is 40 requests per user per 10 minutes.
+2. Take `cloud_name` from the response data. POST all remaining data fields and the file as multipart form data directly to `https://api.cloudinary.com/v1_1/{cloud_name}/image/upload`.
+3. Use each returned `secure_url` in `cover_image_link` or the ordered `images_link` array. For each new URL include one entry in `image_uploads` containing Cloudinary's response `public_id`, numeric `version` and response `signature`. Submit within one hour. The example URLs below stand for verified assets. New URLs require proofs, with up to 21 new images per save.
+4. Omit unchanged fields. Send an empty gallery array to clear it or a null itinerary cover to remove it. Existing URLs can be retained without proofs. The server queues unreferenced replacements and abandoned uploads for cleanup.
 
 ## Using the Postman files
 
