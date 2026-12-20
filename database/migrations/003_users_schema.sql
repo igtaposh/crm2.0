@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS user_otps (
 CREATE TABLE IF NOT EXISTS permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     module VARCHAR(100) NOT NULL
-        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization', 'branches', 'invoices', 'roles', 'vendors', 'operators', 'itineraries', 'bookings')),
+        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization', 'branches', 'invoices', 'roles', 'vendors', 'operators', 'itineraries')),
     action VARCHAR(50) NOT NULL
         CHECK (action IN('create','read','update','delete')),
     description TEXT

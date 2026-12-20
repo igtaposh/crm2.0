@@ -244,15 +244,17 @@ async function context(db, req, lock = false) {
 // CHECK MESSAGE ACCESS PERMISSIONS
 // ==========================================
 
-async function message_access(user) {
+function message_access(user) {
   const permissions = user.permissions;
-  let update = false;
+  let hotel = false;
+  let transport = false;
   let payments = false;
   let invoices = false;
 
   for (const permission of permissions) {
-    if (permission.module === "bookings" && permission.action === "create") {
-      update = true;
+    if (["read", "create", "update"].includes(permission.action)) {
+      if (permission.module === "hotels") hotel = true;
+      if (permission.module === "transports") transport = true;
     }
 
     if (permission.module === "payments" && permission.action === "read") {
@@ -265,7 +267,8 @@ async function message_access(user) {
   }
 
   return {
-    update,
+    hotel,
+    transport,
     payments,
     invoices,
   };
@@ -372,7 +375,7 @@ export async function list_bookings(req, res, next) {
     }
 
     // Check user permissions
-    const access = await message_access(req.user);
+    const access = message_access(req.user);
 
     // Get WhatsApp messages
     const { rows: messages } = await pool.query(
@@ -404,12 +407,8 @@ export async function list_bookings(req, res, next) {
            )
          )
 
-         AND (
-           $5 OR notification_type NOT IN (
-             'hotel_request',
-             'transport_request'
-           )
-         )
+         AND ($5 OR notification_type <> 'hotel_request')
+         AND ($6 OR notification_type <> 'transport_request')
 
        ORDER BY created_at DESC`,
       [
@@ -417,7 +416,8 @@ export async function list_bookings(req, res, next) {
         booking_context.organization_id,
         booking_context.branch_id,
         access.payments,
-        access.update,
+        access.hotel,
+        access.transport,
       ],
     );
 
@@ -451,6 +451,14 @@ export async function create_booking(req, res) {
     notes = "",
     requirements,
   } = req.body;
+
+  const access = message_access(req.user);
+  if (
+    (kind === "hotel" && !access.hotel) ||
+    (kind === "transport" && !access.transport)
+  ) {
+    return res.status(403).json({ message: "Booking permission required." });
+  }
 
   const is_hotel = kind === "hotel";
 
@@ -717,6 +725,11 @@ export async function renew_request(req, res) {
     return res.sendStatus(400);
   }
 
+  const access = message_access(req.user);
+  if (!access.hotel && !access.transport) {
+    return res.status(403).json({ message: "Booking permission required." });
+  }
+
   const db = await pool.connect();
 
   try {
@@ -751,6 +764,7 @@ export async function renew_request(req, res) {
          AND organization_id = $4
          AND branch_id IS NOT DISTINCT FROM $5
          AND itinerary_id = $6
+         AND ((kind = 'hotel' AND $7) OR (kind = 'transport' AND $8))
          AND token_hash IS NOT NULL
          AND expires_at <= NOW()
          AND start_date >= CURRENT_DATE
@@ -763,6 +777,8 @@ export async function renew_request(req, res) {
         booking_context.organization_id,
         booking_context.branch_id,
         booking_context.itinerary_id,
+        access.hotel,
+        access.transport,
       ],
     );
 
@@ -850,7 +866,10 @@ export async function resend_message(req, res) {
     return res.sendStatus(400);
   }
 
-  const access = await message_access(req.user);
+  const access = message_access(req.user);
+  if (!access.hotel && !access.transport) {
+    return res.status(403).json({ message: "Booking permission required." });
+  }
 
   const db = await pool.connect();
 
@@ -916,16 +935,16 @@ export async function resend_message(req, res) {
       });
     }
 
-    // Check payment message access
-    if (
-      !access.payments &&
-      ["first_payment", "payment_receipt"].includes(message.notification_type)
-    ) {
+    let can_resend = false;
+    if (["hotel_request", "hotel_confirmation"].includes(message.notification_type)) {
+      can_resend = access.hotel;
+    }
+    if (["transport_request", "transport_confirmation"].includes(message.notification_type)) {
+      can_resend = access.transport;
+    }
+    if (!can_resend) {
       await db.query("ROLLBACK");
-
-      return res.status(409).json({
-        message: "Message already queued, sent or expired.",
-      });
+      return res.status(403).json({ message: "Permission denied." });
     }
 
     // Only failed or unscheduled generated messages can be resent
@@ -1060,7 +1079,7 @@ export async function manual_document(req, res, next) {
 
   try {
     // Check user permissions
-    const access = await message_access(req.user);
+    const access = message_access(req.user);
 
     // Get requested document
     const { rows: documents } = await pool.query(

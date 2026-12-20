@@ -7,9 +7,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS custom_role_name ON user_roles(organization_id
 
 ALTER TABLE permissions DROP CONSTRAINT IF EXISTS permissions_module_check;
 UPDATE permissions SET module = 'roles' WHERE module = 'permissions';
+-- Booking actions now follow hotel and transport access. Role links cascade.
+DELETE FROM permissions WHERE module = 'bookings';
 ALTER TABLE permissions ADD CONSTRAINT permissions_module_check CHECK (module IN (
     'organization','branches','users','roles','quaries','itineraries','payments','invoices',
-    'hotels','vendors','transports','operators','destinations','terms','policies','clients','bookings'
+    'hotels','vendors','transports','operators','destinations','terms','policies','clients'
 ));
 
 -- Only installation creates permissions. Role forms only link existing IDs.
@@ -17,10 +19,9 @@ INSERT INTO permissions(module, action)
 SELECT module_name, action_name
 FROM unnest(ARRAY['organization','branches','users','roles','quaries','itineraries',
     'payments','invoices','hotels','vendors','transports','operators','destinations',
-    'terms','policies','clients','bookings']) AS module_name
+    'terms','policies','clients']) AS module_name
 CROSS JOIN unnest(ARRAY['create','read','update','delete']) AS action_name
-WHERE (module_name <> 'bookings' OR action_name = 'create')
-AND NOT EXISTS (SELECT 1 FROM permissions WHERE module = module_name AND action = action_name);
+WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE module = module_name AND action = action_name);
 
 INSERT INTO user_roles(name) VALUES ('Admin'), ('Sales'), ('Service'), ('Accounts')
 ON CONFLICT DO NOTHING;
@@ -36,7 +37,7 @@ WHERE r.organization_id IS NULL AND CASE lower(r.name)
     WHEN 'admin' THEN p.module IN ('organization','branches','users','roles')
     WHEN 'sales' THEN p.module IN ('quaries','itineraries','invoices')
         OR (p.module = 'payments' AND p.action = 'read')
-    WHEN 'service' THEN p.module IN ('hotels','vendors','transports','operators','destinations','terms','policies','bookings')
+    WHEN 'service' THEN p.module IN ('hotels','vendors','transports','operators','destinations','terms','policies')
         OR (p.module = 'quaries' AND p.action IN ('read','update','delete'))
     WHEN 'accounts' THEN p.module IN ('payments','invoices') AND p.action = 'read'
     ELSE false END;
