@@ -96,7 +96,7 @@ export const update_quary_payment = async (req, res) => {
 
     // Check and lock quary
     const quary = await db.query(
-      `SELECT * FROM quaries
+      `SELECT * FROM active_quaries
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -373,7 +373,7 @@ export const update_quary_payment = async (req, res) => {
 
     // Update quary payment details
     const result = await db.query(
-      `UPDATE quaries SET
+      `UPDATE active_quaries SET
          payment_status = $1,
          payment_method = $2,
          updated_at = NOW()
@@ -628,10 +628,10 @@ export const list_payments = async (req, res) => {
     const result = await pool.query(
       `SELECT
          p.*,
-         q.quary_no,
-         c.name AS client_name,
+         q.quary_no, q.deleted_at AS quary_no_deleted_at,
+         c.name AS client_name, c.deleted_at AS client_name_deleted_at,
          b.branch_name,
-         u.name AS fulfield_by_name
+         COALESCE(u.name, p.deleted_user_name || ' (No longer available)') AS fulfield_by_name
        FROM payments p
 
        JOIN quaries q ON q.id = p.quary_id
@@ -643,7 +643,7 @@ export const list_payments = async (req, res) => {
        JOIN branches b ON b.id = p.branch_id
          AND b.organization_id = p.organization_id
 
-       JOIN users u ON u.id = p.fulfield_by
+       LEFT JOIN users u ON u.id = p.fulfield_by
          AND u.organization_id = p.organization_id
 
        WHERE p.organization_id = $1

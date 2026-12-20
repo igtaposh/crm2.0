@@ -5,7 +5,43 @@ const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
 const password = process.env.ADMIN_PASSWORD;
 
 const createAdmin = async () => {
+  await initializeDatabase();
+
   try {
+    try {
+      const modules = [
+        "hotels",
+        "clients",
+        "destinations",
+        "quaries",
+        "transports",
+        "policies",
+        "terms",
+        "payments",
+        "users",
+        "organization",
+        "branches",
+        "invoices",
+        "permissions",
+      ];
+      const actions = ["create", "read", "update", "delete"];
+      modules.map(async (module) => {
+        actions.map(async (action) => {
+          const { rows } = await pool.query(
+            `SELECT id FROM permissions WHERE module = $1 AND action = $2`,
+            [module, action],
+          );
+          if (rows.length == 0) {
+            await pool.query(
+              `INSERT INTO permissions (module, action) VALUES ($1 , $2) RETURNING id`,
+              [module, action],
+            );
+          }
+        });
+      });
+    } catch (error) {
+      throw new Error(error);
+    }
     if (
       !email ||
       email.length > 250 ||
@@ -32,7 +68,6 @@ const createAdmin = async () => {
       throw new Error("Configure SALT_ROUNDS (10–15).");
     }
 
-    await initializeDatabase();
     const hashed_password = await bcrypt.hash(password, salt_rounds);
     const result = await pool.query(
       `INSERT INTO super_admins (email, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING`,

@@ -246,7 +246,7 @@ export const create_transport = async (req, res) => {
 
     // Check operator
     const transport_operator = await pool.query(
-      `SELECT id FROM transport_operators
+      `SELECT id FROM active_transport_operators
        WHERE id = $1
        AND organization_id = $2
        AND status = 'active'`,
@@ -292,14 +292,13 @@ export const create_transport = async (req, res) => {
              price_valid_to,
              base_price,
              currency,
-             description
+             description, creator_id, creator_name
            )
            VALUES (
              $1, $2, $3, $4, $5,
              $6, $7, $8, $9, $10,
              $11, $12, $13, $14::jsonb, $15,
-             $16, $17, $18, $19
-           )
+             $16, $17, $18, $19, $20, (SELECT name FROM users WHERE id = $20 AND organization_id = $1))
            RETURNING *`,
           [
             organization_id,
@@ -321,6 +320,7 @@ export const create_transport = async (req, res) => {
             base_price ?? 0,
             currency?.toLowerCase() || "inr",
             description || null,
+            req.user.id,
           ],
         ),
     );
@@ -347,11 +347,11 @@ export const list_transports = async (req, res) => {
     const result = await pool.query(
       `SELECT
          t.*,
-         o.name AS operator_name,
+         o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.phone AS operator_phone,
          o.status AS operator_status,
          b.branch_name
-       FROM transports t
+       FROM active_transports t
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        LEFT JOIN branches b ON b.id = t.branch_id
@@ -392,12 +392,12 @@ export const get_transport = async (req, res) => {
     const result = await pool.query(
       `SELECT
          t.*,
-         o.name AS operator_name,
+         o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.phone AS operator_phone,
          o.address AS operator_address,
          o.status AS operator_status,
          b.branch_name
-       FROM transports t
+       FROM active_transports t
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        LEFT JOIN branches b ON b.id = t.branch_id
@@ -444,9 +444,9 @@ export const list_transports_by_operator = async (req, res) => {
     const result = await pool.query(
       `SELECT
          t.*,
-         o.name AS operator_name,
+         o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.status AS operator_status
-       FROM transports t
+       FROM active_transports t
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        WHERE t.operator = $1
@@ -650,7 +650,7 @@ export const update_transport = async (req, res) => {
     // Check existing transport
     const transport = await pool.query(
       `SELECT id, vehicle_name, slug, branch_id
-       FROM transports
+       FROM active_transports
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -680,7 +680,7 @@ export const update_transport = async (req, res) => {
 
     // Check operator
     const transport_operator = await pool.query(
-      `SELECT id FROM transport_operators
+      `SELECT id FROM active_transport_operators
        WHERE id = $1
        AND organization_id = $2
        AND status = 'active'`,
@@ -713,7 +713,7 @@ export const update_transport = async (req, res) => {
       "transports",
       (db, cover, gallery) =>
         db.query(
-          `UPDATE transports SET
+          `UPDATE active_transports SET
              branch_id = $1,
              operator = $2,
              vehicle_type = $3,
@@ -801,7 +801,7 @@ export const update_transport_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE transports SET
+      `UPDATE active_transports SET
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
@@ -905,7 +905,7 @@ export const update_transport_price = async (req, res) => {
     // Get existing transport price
     const transport = await db.query(
       `SELECT id, base_price, currency
-       FROM transports
+       FROM active_transports
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -932,7 +932,7 @@ export const update_transport_price = async (req, res) => {
     // Get associated itineraries
     const itineraries = await db.query(
       `SELECT id, base_price, currency
-       FROM itineraries
+       FROM active_itineraries
        WHERE transport = $1
        AND organization_id = $2
        ORDER BY id
@@ -972,7 +972,7 @@ export const update_transport_price = async (req, res) => {
 
     // Update transport price
     const result = await db.query(
-      `UPDATE transports SET
+      `UPDATE active_transports SET
          base_price = $1,
          currency = $2,
          price_valid_from = $3,
@@ -992,7 +992,7 @@ export const update_transport_price = async (req, res) => {
 
     // Update associated itinerary prices
     const updated_itineraries = await db.query(
-      `UPDATE itineraries SET
+      `UPDATE active_itineraries SET
          base_price = base_price + $1,
          updated_at = NOW()
        WHERE transport = $2
@@ -1033,5 +1033,26 @@ export const update_transport_price = async (req, res) => {
     if (db) {
       db.release();
     }
+  }
+};
+
+export const delete_transport = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE transports SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Vehicle not found." });
+    }
+    return res.status(200).json({ success: true, message: "Vehicle deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid vehicle ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This vehicle is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this vehicle." });
   }
 };

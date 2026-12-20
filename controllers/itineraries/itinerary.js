@@ -368,7 +368,7 @@ export const create_itinerary = async (req, res) => {
     }
 
     const destinations = await pool.query(
-      `SELECT id FROM destinations
+      `SELECT id FROM active_destinations
        WHERE id = ANY($1::uuid[])
          AND organization_id = $2
          AND (branch_id IS NULL OR branch_id = $3)
@@ -386,7 +386,7 @@ export const create_itinerary = async (req, res) => {
     let hotels = { rows: [] };
     if (hotel_ids.length) {
       hotels = await pool.query(
-        `SELECT id, destinations, currency FROM hotels
+        `SELECT id, destinations, currency FROM active_hotels
          WHERE id = ANY($1::uuid[])
            AND organization_id = $2
            AND (branch_id IS NULL OR branch_id = $3)
@@ -432,7 +432,7 @@ export const create_itinerary = async (req, res) => {
     // Check transport
     if (transport) {
       const transport_details = await pool.query(
-        `SELECT id FROM transports
+        `SELECT id FROM active_transports
          WHERE id = $1
          AND organization_id = $2
          AND (branch_id IS NULL OR branch_id = $3)
@@ -452,7 +452,7 @@ export const create_itinerary = async (req, res) => {
     // Check policy
     if (policy) {
       const policy_details = await pool.query(
-        `SELECT id FROM policies
+        `SELECT id FROM active_policies
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'`,
@@ -470,7 +470,7 @@ export const create_itinerary = async (req, res) => {
     // Check term
     if (term) {
       const term_details = await pool.query(
-        `SELECT id FROM terms
+        `SELECT id FROM active_terms
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'`,
@@ -622,17 +622,17 @@ export const list_itineraries = async (req, res) => {
       `SELECT
          i.*,
          b.branch_name,
-         u.name AS user_name,
-         t.vehicle_name AS transport_name,
-         p.title AS policy_title,
-         tr.title AS term_title,
+         COALESCE(u.name, i.deleted_user_name || ' (No longer available)') AS user_name,
+         t.vehicle_name AS transport_name, t.deleted_at AS transport_name_deleted_at,
+         p.title AS policy_title, p.deleted_at AS policy_title_deleted_at,
+         tr.title AS term_title, tr.deleted_at AS term_title_deleted_at,
          (i.adults + i.childs) AS total_passengers,
          (i.end_date - i.start_date + 1) AS total_days,
          (i.end_date - i.start_date) AS total_nights
-       FROM itineraries i
+       FROM active_itineraries i
        JOIN branches b ON b.id = i.branch_id
          AND b.organization_id = i.organization_id
-       JOIN users u ON u.id = i.user_id
+       LEFT JOIN users u ON u.id = i.user_id
          AND u.organization_id = i.organization_id
        LEFT JOIN transports t ON t.id = i.transport
          AND t.organization_id = i.organization_id
@@ -688,14 +688,14 @@ export const get_itinerary = async (req, res) => {
       `SELECT
          i.*,
          b.branch_name,
-         u.name AS user_name,
+         COALESCE(u.name, i.deleted_user_name || ' (No longer available)') AS user_name,
          (i.adults + i.childs) AS total_passengers,
          (i.end_date - i.start_date + 1) AS total_days,
          (i.end_date - i.start_date) AS total_nights
-       FROM itineraries i
+       FROM active_itineraries i
        JOIN branches b ON b.id = i.branch_id
          AND b.organization_id = i.organization_id
-       JOIN users u ON u.id = i.user_id
+       LEFT JOIN users u ON u.id = i.user_id
          AND u.organization_id = i.organization_id
        WHERE i.id = $1 AND i.organization_id = $2`,
       [id, organization_id],
@@ -776,7 +776,7 @@ export const list_itineraries_by_destination = async (req, res) => {
          d.title AS destination_name,
          (i.end_date - i.start_date + 1) AS total_days,
          (i.end_date - i.start_date) AS total_nights
-       FROM itineraries i
+       FROM active_itineraries i
        JOIN destinations d ON d.id = $2
          AND d.organization_id = i.organization_id
        WHERE i.organization_id = $1
@@ -1093,7 +1093,7 @@ export const update_itinerary = async (req, res) => {
     // Check existing itinerary
     const itinerary = await pool.query(
       `SELECT id, name, slug, branch_id, base_price, currency, start_date
-       FROM itineraries
+       FROM active_itineraries
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -1121,7 +1121,7 @@ export const update_itinerary = async (req, res) => {
 
     // Check destination
     const destinations = await pool.query(
-      `SELECT id FROM destinations
+      `SELECT id FROM active_destinations
        WHERE id = ANY($1::uuid[])
          AND organization_id = $2
          AND (branch_id IS NULL OR branch_id = $3)
@@ -1139,7 +1139,7 @@ export const update_itinerary = async (req, res) => {
     let hotels = { rows: [] };
     if (hotel_ids.length) {
       hotels = await pool.query(
-        `SELECT id, destinations, currency FROM hotels
+        `SELECT id, destinations, currency FROM active_hotels
          WHERE id = ANY($1::uuid[])
            AND organization_id = $2
            AND (branch_id IS NULL OR branch_id = $3)
@@ -1182,7 +1182,7 @@ export const update_itinerary = async (req, res) => {
     // Check transport
     if (transport) {
       const transport_details = await pool.query(
-        `SELECT id FROM transports
+        `SELECT id FROM active_transports
          WHERE id = $1
          AND organization_id = $2
          AND (branch_id IS NULL OR branch_id = $3)
@@ -1202,7 +1202,7 @@ export const update_itinerary = async (req, res) => {
     // Check policy
     if (policy) {
       const policy_details = await pool.query(
-        `SELECT id FROM policies
+        `SELECT id FROM active_policies
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'`,
@@ -1220,7 +1220,7 @@ export const update_itinerary = async (req, res) => {
     // Check term
     if (term) {
       const term_details = await pool.query(
-        `SELECT id FROM terms
+        `SELECT id FROM active_terms
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'`,
@@ -1261,7 +1261,7 @@ export const update_itinerary = async (req, res) => {
       locked_hotels = await db.query(
         `SELECT id, organization_id, branch_id, destinations,
                 base_price, currency, status
-         FROM hotels
+         FROM active_hotels
          WHERE id = ANY($1::uuid[])
          ORDER BY id
          FOR UPDATE`,
@@ -1313,7 +1313,7 @@ export const update_itinerary = async (req, res) => {
 
     const current_itinerary_result = await db.query(
       `SELECT id, name, slug, branch_id, base_price, currency, start_date
-       FROM itineraries
+       FROM active_itineraries
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -1439,7 +1439,7 @@ export const update_itinerary = async (req, res) => {
       "itineraries",
       (db, cover, gallery) =>
         db.query(
-          `UPDATE itineraries SET
+          `UPDATE active_itineraries SET
              branch_id = $1,
              transport = $2,
              policy = $3,
@@ -1573,7 +1573,7 @@ export const update_itinerary_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE itineraries SET
+      `UPDATE active_itineraries SET
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
@@ -1597,5 +1597,26 @@ export const update_itinerary_status = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_itinerary = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE itineraries SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Itinerary not found." });
+    }
+    return res.status(200).json({ success: true, message: "Itinerary deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid itinerary ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This itinerary is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this itinerary." });
   }
 };

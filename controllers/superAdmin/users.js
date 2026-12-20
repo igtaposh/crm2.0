@@ -117,16 +117,23 @@ export const create_admin_user = async (req, res) => {
     const actions = ["create", "read", "update", "delete"];
 
     const modules = ["users", "branches", "organization", "permissions"];
+
     for (const module of modules) {
       for (const action of actions) {
-        const { rows } = await db.query(
-          `INSERT INTO permissions (organization_id, module, action) VALUES ($1, $2, $3) RETURNING id `,
-          [organization_id, module, action],
+        const { rowCount } = await db.query(
+          `SELECT id FROM permissions WHERE module = $1 AND action = $2`,
+          [module, action],
         );
-        await db.query(
-          `INSERT INTO user_permissions (user_id, permission_id) VALUES ($1, $2) `,
-          [user.id, rows[0].id],
-        );
+        if (rowCount == 0) {
+          const { rows } = await db.query(
+            `INSERT INTO permissions ( module, action) VALUES ($1, $2) RETURNING id `,
+            [module, action],
+          );
+          await db.query(
+            `INSERT INTO user_permissions (user_id, permission_id) VALUES ($1, $2) `,
+            [user.id, rows[0].id],
+          );
+        }
       }
     }
 

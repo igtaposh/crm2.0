@@ -9,11 +9,12 @@ CREATE TABLE IF NOT EXISTS users (
     phone VARCHAR(30) CHECK (phone IS NULL OR phone ~ '^[6-9]\d{9}$'),
     password_hash TEXT NOT NULL,
     designation VARCHAR(100),
-    role VARCHAR(150) NOT NULL DEFAULT 'other' CHECK (status IN ('admin', 'user' ,'sales', 'service', 'accounts', 'etc')),
+    role VARCHAR(150) NOT NULL DEFAULT 'other' CHECK (role IN ('admin','user','sales','service','accounts','etc','other')),
     status VARCHAR(150) NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive', 'suspended')),
     email_verified BOOLEAN DEFAULT false,
     last_login_at TIMESTAMPTZ,
     login_failed_attempts INTEGER DEFAULT 0,
+    session_version INTEGER NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -21,15 +22,16 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS user_otps (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT CHECK (purpose IN ('verify','reset')),
     otp_hash TEXT NOT NULL,
+    email VARCHAR(255),
     expires_at TIMESTAMP NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes')
 );
 
 CREATE TABLE IF NOT EXISTS permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     module VARCHAR(100) NOT NULL
-        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization, branches', 'invoices', 'permissions')),
+        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization', 'branches', 'invoices', 'permissions')),
     action VARCHAR(50) NOT NULL
         CHECK (action IN('create','read','update','delete')),
     description TEXT

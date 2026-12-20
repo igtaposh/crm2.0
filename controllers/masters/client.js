@@ -185,12 +185,11 @@ export const create_client = async (req, res) => {
          city,
          state,
          country,
-         notes
+         notes, creator_id, creator_name
        )
        VALUES (
          $1, $2, $3, $4, $5, $6, $7,
-         $8, $9, $10, $11, $12, $13, $14
-       )
+         $8, $9, $10, $11, $12, $13, $14, $15, (SELECT name FROM users WHERE id = $15 AND organization_id = $1))
        RETURNING *`,
       [
         organization_id,
@@ -207,6 +206,7 @@ export const create_client = async (req, res) => {
         state.trim(),
         country?.trim().toLowerCase() || "india",
         notes || null,
+        req.user.id,
       ],
     );
 
@@ -230,7 +230,7 @@ export const list_clients = async (req, res) => {
       `SELECT
          c.*,
          b.branch_name
-       FROM clients c
+       FROM active_clients c
        LEFT JOIN branches b ON b.id = c.branch_id
          AND b.organization_id = c.organization_id
        WHERE c.organization_id = $1
@@ -271,7 +271,7 @@ export const get_client = async (req, res) => {
       `SELECT
          c.*,
          b.branch_name
-       FROM clients c
+       FROM active_clients c
        LEFT JOIN branches b ON b.id = c.branch_id
          AND b.organization_id = c.organization_id
        WHERE c.id = $1 AND c.organization_id = $2`,
@@ -314,7 +314,7 @@ export const list_clients_by_type = async (req, res) => {
       `SELECT
          c.*,
          b.branch_name
-       FROM clients c
+       FROM active_clients c
        LEFT JOIN branches b ON b.id = c.branch_id
          AND b.organization_id = c.organization_id
        WHERE c.organization_id = $1
@@ -351,7 +351,7 @@ export const list_active_clients = async (req, res) => {
          gstin,
          city,
          state
-       FROM clients
+       FROM active_clients
        WHERE organization_id = $1
        AND status = 'active'
        ORDER BY name ASC`,
@@ -400,7 +400,7 @@ export const search_clients = async (req, res) => {
          city,
          state,
          status
-       FROM clients
+       FROM active_clients
        WHERE organization_id = $1
        AND (
          name ILIKE $2
@@ -584,7 +584,7 @@ export const update_client = async (req, res) => {
     // Check existing client
     const client = await pool.query(
       `SELECT id, name, slug, branch_id
-       FROM clients
+       FROM active_clients
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -628,7 +628,7 @@ export const update_client = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE clients SET
+      `UPDATE active_clients SET
          branch_id = $1,
          client_type = $2,
          name = $3,
@@ -709,7 +709,7 @@ export const update_client_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE clients SET
+      `UPDATE active_clients SET
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
@@ -733,5 +733,26 @@ export const update_client_status = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_client = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE clients SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Client not found." });
+    }
+    return res.status(200).json({ success: true, message: "Client deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid client ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This client is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this client." });
   }
 };

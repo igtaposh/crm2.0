@@ -27,6 +27,9 @@ import dayRoutes from "./routes/itineraries/days.js";
 import invoiceRoutes from "./routes/billings/invoice.js";
 import paymentRoutes from "./routes/billings/payment.js";
 import branchRoutes from "./routes/branches/branch.js";
+import bookingRoutes from "./routes/quaries/bookings.js";
+import { whatsapp_webhook } from "./controllers/quaries/whatsapp_webhook.js";
+import { mirror_email } from "./utils/whatsapp_worker.js";
 import quaryRoutes from "./routes/quaries/quary.js";
 
 const app = express();
@@ -45,7 +48,14 @@ const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3001")
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        origin ===
+          (
+            process.env.BOOKING_PUBLIC_URL || "http://localhost:" + PORT
+          ).replace(/\/$/, "")
+      ) {
         return callback(null, true);
       }
 
@@ -86,6 +96,12 @@ const apiLimiter = rateLimit({
 
 app.use("/api", apiLimiter);
 
+app.get("/api/whatsapp/webhook", whatsapp_webhook);
+app.post(
+  "/api/whatsapp/webhook",
+  express.raw({ type: "application/json" }),
+  whatsapp_webhook,
+);
 app.use(express.json({ limit: "1mb" }));
 
 app.use(
@@ -129,6 +145,7 @@ app.use("/api/payment", paymentRoutes);
 app.use("/api/invoice", invoiceRoutes);
 app.use("/api/day", dayRoutes);
 app.use("/api/itinerary", itineraryRoutes);
+app.use("/api/bookings", bookingRoutes);
 app.use("/api/quary", quaryRoutes);
 
 app.use((error, req, res, next) => {
@@ -151,6 +168,7 @@ const start_server = async () => {
 
     await initializeDatabase();
     start_email_worker();
+    mirror_email();
     start_image_cleanup();
 
     app.listen(PORT, () => {

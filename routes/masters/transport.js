@@ -1,6 +1,7 @@
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
+  delete_transport,
   create_transport,
   get_transport,
   list_transports,
@@ -55,6 +56,13 @@ router.patch(
   authenticate,
   check_permission("transports", "update"),
   update_transport_price,
+);
+
+router.delete(
+  "/delete/:id",
+  authenticate,
+  check_permission("transports", "delete"),
+  delete_transport,
 );
 
 export default router;

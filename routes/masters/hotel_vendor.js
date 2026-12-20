@@ -1,6 +1,7 @@
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
+  delete_hotel_vendor,
   create_hotel_vendor,
   get_hotel_vendor,
   list_hotel_vendors,
@@ -41,6 +42,13 @@ router.patch(
   authenticate,
   check_permission("hotels", "update"),
   update_hotel_vendor_status,
+);
+
+router.delete(
+  "/delete/:id",
+  authenticate,
+  check_permission("hotels", "delete"),
+  delete_hotel_vendor,
 );
 
 export default router;

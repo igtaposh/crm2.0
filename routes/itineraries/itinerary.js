@@ -1,6 +1,7 @@
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
+  delete_itinerary,
   create_itinerary,
   get_itinerary,
   list_itineraries,
@@ -46,6 +47,13 @@ router.patch(
   authenticate,
   check_permission("quaries", "update"),
   update_itinerary_status,
+);
+
+router.delete(
+  "/delete/:id",
+  authenticate,
+  check_permission("quaries", "delete"),
+  delete_itinerary,
 );
 
 export default router;

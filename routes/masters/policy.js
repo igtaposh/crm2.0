@@ -1,6 +1,7 @@
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
+  delete_policy,
   create_policy,
   get_policy,
   list_active_policies,
@@ -48,6 +49,13 @@ router.patch(
   authenticate,
   check_permission("policies", "update"),
   update_policy_status,
+);
+
+router.delete(
+  "/delete/:id",
+  authenticate,
+  check_permission("policies", "delete"),
+  delete_policy,
 );
 
 export default router;

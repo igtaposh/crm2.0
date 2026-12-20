@@ -243,7 +243,7 @@ export const create_quary = async (req, res) => {
 
     // Check client
     const client_details = await db.query(
-      `SELECT id FROM clients
+      `SELECT id FROM active_clients
        WHERE id = $1
        AND organization_id = $2
        AND status = 'active'
@@ -263,7 +263,7 @@ export const create_quary = async (req, res) => {
     // Check itinerary
     if (itinerary_id) {
       const itinerary = await db.query(
-        `SELECT id FROM itineraries
+        `SELECT id FROM active_itineraries
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'
@@ -302,7 +302,7 @@ export const create_quary = async (req, res) => {
 
     // Check destinations
     const destinations = await db.query(
-      `SELECT id FROM destinations
+      `SELECT id FROM active_destinations
        WHERE organization_id = $1
        AND id = ANY($2::uuid[])
        AND status = 'active'
@@ -339,13 +339,12 @@ export const create_quary = async (req, res) => {
          assigned_to,
          pickup_location,
          drop_location,
-         currency
+         currency, creator_id, creator_name
        )
        VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8, $9, $10,
-         $11, $12, $13, $14, $15
-       )
+         $11, $12, $13, $14, $15, $16, (SELECT name FROM users WHERE id = $16 AND organization_id = $1))
        RETURNING *`,
       [
         organization_id,
@@ -363,6 +362,7 @@ export const create_quary = async (req, res) => {
         pickup_location?.trim() || null,
         drop_location?.trim() || null,
         currency?.toLowerCase() || "inr",
+        req.user.id,
       ],
     );
 
@@ -420,17 +420,18 @@ export const create_quary = async (req, res) => {
 export const list_quaries = async (req, res) => {
   const organization_id = req.user.organization_id;
 
+  const archived = req.query?.archived === "true";
   try {
     const result = await pool.query(
       `SELECT
          q.*,
          b.branch_name,
-         c.name AS client_name,
+         c.name AS client_name, c.deleted_at AS client_name_deleted_at,
          c.phone AS client_phone,
          c.email AS client_email,
          c.client_type,
-         u.name AS assigned_user_name,
-         i.name AS itinerary_name,
+         COALESCE(u.name, q.deleted_user_name || ' (No longer available)') AS assigned_user_name,
+         i.name AS itinerary_name, i.deleted_at AS itinerary_name_deleted_at,
          (q.adults::bigint + q.childs) AS total_passengers,
          (q.date_to - q.date_from + 1) AS total_days,
          (q.date_to - q.date_from) AS total_nights
@@ -444,23 +445,27 @@ export const list_quaries = async (req, res) => {
        LEFT JOIN itineraries i ON i.id = q.itinerary_id
          AND i.organization_id = q.organization_id
        WHERE q.organization_id = $1
+       AND (q.deleted_at IS NOT NULL) = $2
+       AND (NOT $2 OR $3::uuid IS NULL OR q.branch_id = $3)
        ORDER BY q.created_at DESC`,
-      [organization_id],
+      [organization_id, archived, req.user.branch_id],
     );
 
     const destinations = await pool.query(
       `SELECT
          qd.quary_id,
          d.id AS destination_id,
-         d.title,
+         d.title, d.deleted_at,
          d.state,
          d.country
        FROM quary_destinations qd
        JOIN quaries q ON q.id = qd.quary_id
        JOIN destinations d ON d.id = qd.destination_id
          AND d.organization_id = q.organization_id
-       WHERE q.organization_id = $1`,
-      [organization_id],
+       WHERE q.organization_id = $1
+       AND (q.deleted_at IS NOT NULL) = $2
+       AND (NOT $2 OR $3::uuid IS NULL OR q.branch_id = $3)`,
+      [organization_id, archived, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -499,11 +504,11 @@ export const get_quary = async (req, res) => {
       `SELECT
          q.*,
          b.branch_name,
-         u.name AS assigned_user_name,
+         COALESCE(u.name, q.deleted_user_name || ' (No longer available)') AS assigned_user_name,
          (q.adults::bigint + q.childs) AS total_passengers,
          (q.date_to - q.date_from + 1) AS total_days,
          (q.date_to - q.date_from) AS total_nights
-       FROM quaries q
+       FROM active_quaries q
        JOIN branches b ON b.id = q.branch_id
          AND b.organization_id = q.organization_id
        LEFT JOIN users u ON u.id = q.assigned_to
@@ -597,11 +602,11 @@ export const list_my_quaries = async (req, res) => {
     const result = await pool.query(
       `SELECT
          q.*,
-         c.name AS client_name,
+         c.name AS client_name, c.deleted_at AS client_name_deleted_at,
          c.phone AS client_phone,
          c.email AS client_email,
-         i.name AS itinerary_name
-       FROM quaries q
+         i.name AS itinerary_name, i.deleted_at AS itinerary_name_deleted_at
+       FROM active_quaries q
        JOIN clients c ON c.id = q.client
          AND c.organization_id = q.organization_id
        LEFT JOIN itineraries i ON i.id = q.itinerary_id
@@ -644,9 +649,9 @@ export const list_client_quaries = async (req, res) => {
     const result = await pool.query(
       `SELECT
          q.*,
-         i.name AS itinerary_name,
-         u.name AS assigned_user_name
-       FROM quaries q
+         i.name AS itinerary_name, i.deleted_at AS itinerary_name_deleted_at,
+         COALESCE(u.name, q.deleted_user_name || ' (No longer available)') AS assigned_user_name
+       FROM active_quaries q
        LEFT JOIN itineraries i ON i.id = q.itinerary_id
          AND i.organization_id = q.organization_id
        LEFT JOIN users u ON u.id = q.assigned_to
@@ -808,7 +813,7 @@ export const update_quary = async (req, res) => {
     // Check existing quary
     const quary = await db.query(
       `SELECT id, status, itinerary_id
-       FROM quaries
+       FROM active_quaries
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -849,7 +854,7 @@ export const update_quary = async (req, res) => {
 
     // Check destinations
     const destinations = await db.query(
-      `SELECT id FROM destinations
+      `SELECT id FROM active_destinations
        WHERE organization_id = $1
        AND id = ANY($2::uuid[])
        AND status = 'active'
@@ -867,7 +872,7 @@ export const update_quary = async (req, res) => {
     }
 
     const result = await db.query(
-      `UPDATE quaries SET
+      `UPDATE active_quaries SET
          travel_month = $1,
          date_from = $2,
          date_to = $3,
@@ -982,8 +987,9 @@ export const assign_quary = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE quaries SET
+      `UPDATE active_quaries SET
          assigned_to = $1,
+         deleted_user_name = NULL,
          updated_at = NOW()
        WHERE id = $2
        AND organization_id = $3
@@ -1047,7 +1053,7 @@ export const assign_quary_itinerary = async (req, res) => {
     await db.query("BEGIN");
 
     const quary = await db.query(
-      `SELECT id FROM quaries
+      `SELECT id FROM active_quaries
        WHERE id = $1 AND organization_id = $2 AND status = 'pending'
        FOR UPDATE`,
       [id, organization_id],
@@ -1063,7 +1069,7 @@ export const assign_quary_itinerary = async (req, res) => {
 
     if (itinerary_id) {
       const itinerary = await db.query(
-        `SELECT id FROM itineraries
+        `SELECT id FROM active_itineraries
          WHERE id = $1
          AND organization_id = $2
          AND status = 'active'
@@ -1081,7 +1087,7 @@ export const assign_quary_itinerary = async (req, res) => {
     }
 
     const result = await db.query(
-      `UPDATE quaries SET
+      `UPDATE active_quaries SET
          itinerary_id = $1,
          updated_at = NOW()
        WHERE id = $2
@@ -1210,7 +1216,7 @@ export const update_quary_price = async (req, res) => {
 
     // Check existing quary
     const quary = await pool.query(
-      `SELECT id, itinerary_id FROM quaries
+      `SELECT id, itinerary_id FROM active_quaries
        WHERE id = $1
        AND organization_id = $2
        AND status = 'pending'
@@ -1229,7 +1235,7 @@ export const update_quary_price = async (req, res) => {
     // Get subtotal from itinerary if available
     if (quary.rows[0].itinerary_id) {
       const itinerary = await pool.query(
-        `SELECT base_price FROM itineraries
+        `SELECT base_price FROM active_itineraries
          WHERE id = $1 AND organization_id = $2`,
         [quary.rows[0].itinerary_id, organization_id],
       );
@@ -1293,7 +1299,7 @@ export const update_quary_price = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE quaries SET
+      `UPDATE active_quaries SET
          sub_total = $1,
          discount = $2,
          tax_amount = NULLIF($3, 0),
@@ -1375,7 +1381,7 @@ export const update_quary_status = async (req, res) => {
 
     // Lock this enquiry so simultaneous requests cannot queue the same change twice.
     const current = await db.query(
-      `SELECT * FROM quaries
+      `SELECT * FROM active_quaries
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -1392,7 +1398,7 @@ export const update_quary_status = async (req, res) => {
     let quary = current.rows[0];
     if (quary.status !== status) {
       const result = await db.query(
-        `UPDATE quaries SET status = $1, updated_at = NOW()
+        `UPDATE active_quaries SET status = $1, updated_at = NOW()
          WHERE id = $2 AND organization_id = $3
          RETURNING *`,
         [status, id, organization_id],
@@ -1429,5 +1435,26 @@ export const update_quary_status = async (req, res) => {
     });
   } finally {
     db?.release();
+  }
+};
+
+export const delete_quary = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE quaries SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Query not found." });
+    }
+    return res.status(200).json({ success: true, message: "Query deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid query ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This query is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this query." });
   }
 };

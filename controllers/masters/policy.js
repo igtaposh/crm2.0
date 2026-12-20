@@ -75,9 +75,9 @@ export const create_policy = async (req, res) => {
          branch_id,
          title,
          slug,
-         description
+         description, creator_id, creator_name
        )
-       VALUES ($1, $2, $3, $4, $5)
+       VALUES ($1, $2, $3, $4, $5, $6, (SELECT name FROM users WHERE id = $6 AND organization_id = $1))
        RETURNING *`,
       [
         organization_id,
@@ -85,6 +85,7 @@ export const create_policy = async (req, res) => {
         title.trim(),
         slug,
         description.trim(),
+        req.user.id,
       ],
     );
 
@@ -108,7 +109,7 @@ export const list_policies = async (req, res) => {
       `SELECT
          p.*,
          b.branch_name
-       FROM policies p
+       FROM active_policies p
        LEFT JOIN branches b ON b.id = p.branch_id
          AND b.organization_id = p.organization_id
        WHERE p.organization_id = $1
@@ -149,7 +150,7 @@ export const get_policy = async (req, res) => {
       `SELECT
          p.*,
          b.branch_name
-       FROM policies p
+       FROM active_policies p
        LEFT JOIN branches b ON b.id = p.branch_id
          AND b.organization_id = p.organization_id
        WHERE p.id = $1 AND p.organization_id = $2`,
@@ -181,7 +182,7 @@ export const list_active_policies = async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT id, branch_id, title, slug, description
-       FROM policies
+       FROM active_policies
        WHERE organization_id = $1
        AND status = 'active'
        ORDER BY title ASC`,
@@ -252,7 +253,7 @@ export const update_policy = async (req, res) => {
     // Check existing policy
     const policy = await pool.query(
       `SELECT id, title, slug, branch_id
-       FROM policies
+       FROM active_policies
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -296,7 +297,7 @@ export const update_policy = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE policies SET
+      `UPDATE active_policies SET
          branch_id = $1,
          title = $2,
          slug = $3,
@@ -359,7 +360,7 @@ export const update_policy_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE policies SET
+      `UPDATE active_policies SET
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
@@ -383,5 +384,26 @@ export const update_policy_status = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_policy = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE policies SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Policy not found." });
+    }
+    return res.status(200).json({ success: true, message: "Policy deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid policy ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This policy is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this policy." });
   }
 };

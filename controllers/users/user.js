@@ -648,8 +648,8 @@ export const list_user_profile = async (req, res) => {
           await pool.query(
             `SELECT DISTINCT p.id, p.module, p.action
            FROM permissions p JOIN user_permissions up ON up.permission_id = p.id
-           WHERE up.user_id = $1 AND p.organization_id = $2`,
-            [id, req.user.organization_id],
+           WHERE up.user_id = $1`,
+            [id],
           )
         ).rows,
       },
@@ -664,89 +664,9 @@ export const list_user_profile = async (req, res) => {
 // Employee creation accepts permission IDs from the current organization.
 export const list_permissions = async (req, res) => {
   const { rows } = await pool.query(
-    "SELECT id, module, action FROM permissions WHERE organization_id = $1 ORDER BY module, action",
-    [req.user.organization_id],
+    "SELECT id, module, action FROM permissions ORDER BY module, action",
   );
   return res.json({ success: true, data: rows });
-};
-
-export const create_permission = async (req, res) => {
-  const { module, action, description } = req.body;
-  const { organization_id } = req.user;
-  try {
-    if (
-      !module ||
-      ![
-        "hotels",
-        "clients",
-        "destinations",
-        "quaries",
-        "transports",
-        "policies",
-        "terms",
-        "payments",
-        "users",
-        "organization, branches",
-        "invoices",
-        "permissions",
-      ].includes(module)
-    ) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid module." });
-    }
-    if (!action || !["create", "read", "update", "delete"].includes(action)) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid actions." });
-    }
-
-    const permission = await pool.query(
-      `SELECT id FROM permissions WHERE module = $1 AND action = $2 AND organization_id = $3`,
-      [module, action, organization_id],
-    );
-
-    if (permission.rowCount != 0) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Combination already exists." });
-    }
-
-    const { rows } = await pool.query(
-      `INSERT INTO permissions (module, action, description,organization_id ) VALUES ( $1, $2, $3, $4) RETURNING *`,
-      [module, action, description || null, organization_id],
-    );
-
-    return res.status(201).json({
-      success: true,
-      message: "Permission created successfully.",
-      data: rows[0],
-    });
-  } catch (error) {
-    return res
-      .status(500)
-      .json({ success: false, message: "Internal Server Error." });
-  }
-};
-
-export const delete_permission = async (req, res) => {
-  const { organization_id } = req.user;
-  const permission_id = req.params.id;
-  try {
-    await pool.query(
-      `DELETE FROM permissions WHERE id = $1 AND organization_id = $2`,
-      [permission_id, organization_id],
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: "Permission deleted successfully.",
-    });
-  } catch (error) {
-    return res
-      .status(500)
-      .json({ success: false, message: "Internal Server Error." });
-  }
 };
 
 // permission required
@@ -893,8 +813,8 @@ export const create_user = async (req, res) => {
     }
 
     const permission = await pool.query(
-      `SELECT id FROM permissions WHERE organization_id = $1 AND id = ANY($2::UUID[])`,
-      [organization_id, permissions],
+      `SELECT id FROM permissions WHERE id = ANY($1::UUID[])`,
+      [ permissions],
     );
 
     if (permission.rowCount !== permissions.length) {
@@ -1020,5 +940,39 @@ export const update_employee_status = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_user = async (req, res) => {
+  const { id } = req.params;
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid user ID." });
+  }
+  if (id.toLowerCase() === req.user.id.toLowerCase()) {
+    return res
+      .status(403)
+      .json({ success: false, message: "You cannot delete your own account." });
+  }
+  try {
+    const result = await pool.query(
+      `DELETE FROM users WHERE id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found." });
+    }
+    return res
+      .status(200)
+      .json({ success: true, message: "User deleted successfully." });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not delete this user." });
   }
 };

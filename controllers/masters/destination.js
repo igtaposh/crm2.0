@@ -181,10 +181,10 @@ export const create_destination = async (req, res) => {
              description,
              cover_image_link,
              images_link,
-             notes
+             notes, creator_id, creator_name
            )
            VALUES ($1, $2, $3, $4, $5, $6,
-                   $7, $8, $9, $10, $11::jsonb, $12)
+                   $7, $8, $9, $10, $11::jsonb, $12, $13, (SELECT name FROM users WHERE id = $13 AND organization_id = $1))
            RETURNING *`,
           [
             organization_id,
@@ -199,6 +199,7 @@ export const create_destination = async (req, res) => {
             cover,
             JSON.stringify(gallery),
             notes || null,
+            req.user.id,
           ],
         ),
     );
@@ -224,7 +225,7 @@ export const list_destinations = async (req, res) => {
 
   try {
     let query = `
-      SELECT * FROM destinations
+      SELECT * FROM active_destinations
       WHERE organization_id = $1
     `;
 
@@ -313,7 +314,7 @@ export const get_destination = async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT * FROM destinations
+      `SELECT * FROM active_destinations
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -561,7 +562,7 @@ export const update_destination = async (req, res) => {
       "destinations",
       (db) =>
         db.query(
-          `UPDATE destinations
+          `UPDATE active_destinations
            SET ${fields.join(", ")}
            WHERE id = $${values.length - 1}
            AND organization_id = $${values.length}
@@ -622,7 +623,7 @@ export const update_destination_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE destinations
+      `UPDATE active_destinations
        SET status = $1, updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
        RETURNING id, title, status, updated_at`,
@@ -646,5 +647,26 @@ export const update_destination_status = async (req, res) => {
       success: false,
       message: "Internal server error.",
     });
+  }
+};
+
+export const delete_destination = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE destinations SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Destination not found." });
+    }
+    return res.status(200).json({ success: true, message: "Destination deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid destination ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This destination is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this destination." });
   }
 };

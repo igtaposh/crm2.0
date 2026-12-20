@@ -113,12 +113,13 @@ export const check_permission = (module, action) => {
     }
 
     try {
+      const permission = await pool.query(
+        `SELECT id FROM permissions WHERE module = $1 AND action = $2 `,
+        [module, action],
+      );
       const { rows } = await pool.query(
-        `SELECT p.id, p.module, p.action
-         FROM user_permissions up JOIN permissions p ON p.id = up.permission_id
-         WHERE up.user_id = $1 AND p.module = $2 AND p.action = $3
-         AND p.organization_id = $4 LIMIT 1`,
-        [req.user.id, module, action, req.user.organization_id],
+        `SELECT user_id FROM user_permissions WHERE permission_id = $1`,
+        [permission.rows[0].id],
       );
       if (rows.length === 0) {
         return res.status(403).json({

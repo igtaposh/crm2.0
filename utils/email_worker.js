@@ -29,7 +29,8 @@ const claim_next_email_job = async (db) => {
       `WITH next_job AS (
          SELECT id
          FROM email_jobs
-         WHERE attempts < max_attempts
+         WHERE EXISTS (SELECT 1 FROM active_quaries q WHERE q.id=email_jobs.quary_id)
+           AND attempts < max_attempts
            AND (
              (status = 'pending' AND next_attempt_at <= NOW())
              OR
@@ -76,75 +77,95 @@ const build_email = async (job) => {
   const attachments = [];
   let email;
 
-  if (job.email_type === "quary_acknowledgement") {
+  if (job.email_type === "booking_confirmation") {
+    email = { subject: payload.subject, html: payload.html };
+  } else if (job.email_type === "quary_acknowledgement") {
     email = create_quary_acknowledgement_email(snapshot);
   } else if (job.email_type === "quary_status") {
     email = create_quary_status_email(snapshot);
-  } else if (job.email_type === "first_payment") {
-    const invoice_pdf = await generate_invoice_pdf(snapshot);
-    attachments.push(
-      pdf_attachment(
-        invoice_pdf,
-        `Invoice-${safe_filename(snapshot.payment.payment_no)}.pdf`,
-      ),
-    );
-
-    const itinerary_attached = Boolean(payload.itinerary_document);
-    if (itinerary_attached) {
-      const itinerary_pdf = await generate_itinerary_pdf(
-        payload.itinerary_document,
-      );
-      attachments.unshift(
+  } else if (
+    ["first_payment", "payment_receipt", "itinerary_followup"].includes(
+      job.email_type,
+    )
+  ) {
+    const first_payment = job.email_type === "first_payment";
+    const followup = job.email_type === "itinerary_followup";
+    const itinerary_attached =
+      followup || (first_payment && Boolean(payload.itinerary_document));
+    if (!job.documents && itinerary_attached) {
+      const pdf = await generate_itinerary_pdf(payload.itinerary_document);
+      attachments.push(
         pdf_attachment(
-          itinerary_pdf,
+          pdf,
           `Itinerary-${safe_filename(snapshot.quary.quary_no)}.pdf`,
         ),
       );
     }
-
-    email = create_payment_email(snapshot, {
-      first_payment: true,
-      itinerary_attached,
-    });
-  } else if (job.email_type === "payment_receipt") {
-    const invoice_pdf = await generate_invoice_pdf(snapshot);
-    attachments.push(
-      pdf_attachment(
-        invoice_pdf,
-        `Invoice-${safe_filename(snapshot.payment.payment_no)}.pdf`,
-      ),
-    );
-    email = create_payment_email(snapshot);
-  } else if (job.email_type === "itinerary_followup") {
-    const itinerary_pdf = await generate_itinerary_pdf(
-      payload.itinerary_document,
-    );
-    attachments.push(
-      pdf_attachment(
-        itinerary_pdf,
-        `Itinerary-${safe_filename(snapshot.quary.quary_no)}.pdf`,
-      ),
-    );
-    email = create_itinerary_followup_email(snapshot);
+    if (!job.documents && !followup) {
+      const pdf = await generate_invoice_pdf(snapshot);
+      attachments.push(
+        pdf_attachment(
+          pdf,
+          `Invoice-${safe_filename(snapshot.payment.payment_no)}.pdf`,
+        ),
+      );
+    }
+    email = followup
+      ? create_itinerary_followup_email(snapshot)
+      : create_payment_email(snapshot, { first_payment, itinerary_attached });
   } else {
     throw new Error("Unsupported customer email job type.");
   }
 
   return {
     ...email,
-    attachments,
+    attachments: job.documents || attachments,
   };
 };
+
+// Both workers use the same immutable PDF bytes, even on retries.
+export async function shared_email(db, job) {
+  if (
+    job.documents ||
+    !["first_payment", "payment_receipt", "itinerary_followup"].includes(
+      job.email_type,
+    )
+  )
+    return build_email(job);
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      "SELECT documents FROM email_jobs WHERE id=$1 FOR UPDATE",
+      [job.id],
+    );
+    const email = await build_email({ ...job, documents: rows[0].documents });
+    if (!rows[0].documents) {
+      await client.query("UPDATE email_jobs SET documents=$1 WHERE id=$2", [
+        JSON.stringify(email.attachments),
+        job.id,
+      ]);
+    }
+    await client.query("COMMIT");
+    return email;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 export const deliver_email_job = async (
   job,
   email_sender = send_quary_email,
+  db,
 ) => {
   if (!job.recipient) {
     throw new Error("Client email address is not available.");
   }
 
-  const email = await build_email(job);
+  const email = db ? await shared_email(db, job) : await build_email(job);
   return email_sender({
     to: job.recipient,
     subject: email.subject,
@@ -192,7 +213,7 @@ export const run_email_worker_once = async ({
   }
 
   try {
-    const result = await deliver_email_job(job, email_sender);
+    const result = await deliver_email_job(job, email_sender, db);
 
     await db.query(
       `UPDATE email_jobs

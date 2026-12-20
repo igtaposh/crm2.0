@@ -102,7 +102,7 @@ export const create_hotel_vendor = async (req, res) => {
 
     // Check destinations
     const destinations = await pool.query(
-      `SELECT id FROM destinations
+      `SELECT id FROM active_destinations
        WHERE organization_id = $1
        AND id = ANY($2::uuid[])
        FOR SHARE`,
@@ -129,9 +129,9 @@ export const create_hotel_vendor = async (req, res) => {
          email,
          phone,
          address,
-         notes
+         notes, creator_id, creator_name
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT name FROM users WHERE id = $9 AND organization_id = $1))
        RETURNING *`,
       [
         organization_id,
@@ -142,6 +142,7 @@ export const create_hotel_vendor = async (req, res) => {
         phone,
         address || null,
         notes || null,
+        req.user.id,
       ],
     );
 
@@ -212,7 +213,7 @@ export const list_hotel_vendors = async (req, res) => {
              SELECT jsonb_agg(
                jsonb_build_object(
                  'id', d.id,
-                 'title', d.title,
+                 'title', d.title, 'deleted_at', d.deleted_at,
                  'state', d.state,
                  'country', d.country
                )
@@ -225,7 +226,7 @@ export const list_hotel_vendors = async (req, res) => {
            ),
            '[]'::jsonb
          ) AS destinations
-       FROM hotel_vendors v
+       FROM active_hotel_vendors v
        WHERE v.organization_id = $1
        AND ($2::uuid IS NULL OR v.branch_id = $2)
        AND ($3::varchar IS NULL OR v.status = $3)
@@ -278,7 +279,7 @@ export const get_hotel_vendor = async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT * FROM hotel_vendors
+      `SELECT * FROM active_hotel_vendors
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -466,7 +467,7 @@ export const update_hotel_vendor = async (req, res) => {
 
     // Check existing vendor
     const existing = await client.query(
-      `SELECT * FROM hotel_vendors
+      `SELECT * FROM active_hotel_vendors
        WHERE id = $1 AND organization_id = $2
        FOR UPDATE`,
       [id, organization_id],
@@ -509,7 +510,7 @@ export const update_hotel_vendor = async (req, res) => {
         .replace(/^-+|-+$/g, "");
 
       const duplicate = await client.query(
-        `SELECT id FROM hotel_vendors
+        `SELECT id FROM active_hotel_vendors
          WHERE organization_id = $1
          AND slug = $2 AND id != $3`,
         [organization_id, slug, id],
@@ -532,7 +533,7 @@ export const update_hotel_vendor = async (req, res) => {
       ];
 
       const destinations = await client.query(
-        `SELECT id FROM destinations
+        `SELECT id FROM active_destinations
          WHERE organization_id = $1
          AND id = ANY($2::uuid[])
          FOR SHARE`,
@@ -549,7 +550,7 @@ export const update_hotel_vendor = async (req, res) => {
       }
 
       const linked_hotel = await client.query(
-        `SELECT id FROM hotels WHERE vendor = $1 AND organization_id = $2
+        `SELECT id FROM active_hotels WHERE vendor = $1 AND organization_id = $2
          AND NOT (destinations = ANY($3::uuid[])) LIMIT 1`,
         [id, organization_id, unique_ids],
       );
@@ -585,7 +586,7 @@ export const update_hotel_vendor = async (req, res) => {
     values.push(id, organization_id);
 
     const result = await client.query(
-      `UPDATE hotel_vendors
+      `UPDATE active_hotel_vendors
        SET ${fields.join(", ")}
        WHERE id = $${values.length - 1}
        AND organization_id = $${values.length}
@@ -656,7 +657,7 @@ export const update_hotel_vendor_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE hotel_vendors
+      `UPDATE active_hotel_vendors
        SET status = $1, notes = COALESCE($2, notes), updated_at = NOW()
        WHERE id = $3 AND organization_id = $4
        RETURNING id, name, status, notes`,
@@ -680,5 +681,26 @@ export const update_hotel_vendor_status = async (req, res) => {
       success: false,
       message: "Internal server error.",
     });
+  }
+};
+
+export const delete_hotel_vendor = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE hotel_vendors SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Hotel vendor not found." });
+    }
+    return res.status(200).json({ success: true, message: "Hotel vendor deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid hotel vendor ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This hotel vendor is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this hotel vendor." });
   }
 };

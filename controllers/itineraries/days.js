@@ -108,7 +108,7 @@ export const create_itinerary_day = async (req, res) => {
 
     // Check itinerary
     const itinerary = await pool.query(
-      `SELECT id FROM itineraries
+      `SELECT id FROM active_itineraries
        WHERE id = $1 AND organization_id = $2`,
       [itinerary_id, organization_id],
     );
@@ -147,7 +147,7 @@ export const create_itinerary_day = async (req, res) => {
          travel_duration
        )
        SELECT $1, $2, $3, $4, $5, $6, $7, $8
-       FROM itineraries
+       FROM active_itineraries
        WHERE id = $1 AND organization_id = $9
        RETURNING *`,
       [
@@ -201,7 +201,7 @@ export const list_itinerary_days = async (req, res) => {
 
     // Check itinerary
     const itinerary = await pool.query(
-      `SELECT id FROM itineraries
+      `SELECT id FROM active_itineraries
        WHERE id = $1 AND organization_id = $2`,
       [itinerary_id, organization_id],
     );
@@ -216,7 +216,7 @@ export const list_itinerary_days = async (req, res) => {
     const result = await pool.query(
       `SELECT d.*
        FROM itinerary_days d
-       JOIN itineraries i ON i.id = d.itinerary_id
+       JOIN active_itineraries i ON i.id = d.itinerary_id
        WHERE d.itinerary_id = $1
        AND i.organization_id = $2
        ORDER BY d.day_number ASC`,
@@ -257,7 +257,7 @@ export const get_itinerary_day = async (req, res) => {
          d.*,
          i.name AS itinerary_name
        FROM itinerary_days d
-       JOIN itineraries i ON i.id = d.itinerary_id
+       JOIN active_itineraries i ON i.id = d.itinerary_id
        WHERE d.id = $1 AND i.organization_id = $2`,
       [id, organization_id],
     );
@@ -384,7 +384,7 @@ export const update_itinerary_day = async (req, res) => {
     const itinerary_day = await pool.query(
       `SELECT d.id, d.itinerary_id, d.day_number
        FROM itinerary_days d
-       JOIN itineraries i ON i.id = d.itinerary_id
+       JOIN active_itineraries i ON i.id = d.itinerary_id
        WHERE d.id = $1 AND i.organization_id = $2`,
       [id, organization_id],
     );
@@ -421,7 +421,7 @@ export const update_itinerary_day = async (req, res) => {
          ending_point = $5,
          distance_km = $6,
          travel_duration = $7
-       FROM itineraries i
+       FROM active_itineraries i
        WHERE d.id = $8
        AND i.id = d.itinerary_id
        AND i.organization_id = $9

@@ -7,11 +7,11 @@ export const list_invoices = async (req, res) => {
     const result = await pool.query(
       `SELECT
          i.*,
-         q.quary_no,
-         c.name AS client_name,
+         q.quary_no, q.deleted_at AS quary_no_deleted_at,
+         c.name AS client_name, c.deleted_at AS client_name_deleted_at,
          c.phone AS client_phone,
          b.branch_name,
-         u.name AS fulfield_by_name
+         COALESCE(u.name, i.deleted_user_name || ' (No longer available)') AS fulfield_by_name
        FROM invoices i
        JOIN quaries q ON q.id = i.quary_id
          AND q.organization_id = i.organization_id
@@ -19,7 +19,7 @@ export const list_invoices = async (req, res) => {
          AND c.organization_id = i.organization_id
        JOIN branches b ON b.id = i.branch_id
          AND b.organization_id = i.organization_id
-       JOIN users u ON u.id = i.fulfield_by
+       LEFT JOIN users u ON u.id = i.fulfield_by
          AND u.organization_id = i.organization_id
        WHERE i.organization_id = $1
        ORDER BY i.created_at DESC`,
@@ -127,7 +127,9 @@ export const get_invoice = async (req, res) => {
         quary: quary.rows[0] || null,
         branch: branch.rows[0] || null,
         organization: organization.rows[0] || null,
-        fulfield_by: user.rows[0] || null,
+        fulfield_by: user.rows[0] || (invoice.rows[0].deleted_user_name
+          ? { id: null, name: invoice.rows[0].deleted_user_name + " (No longer available)" }
+          : null),
         payment: payment.rows[0] || null,
       },
     });

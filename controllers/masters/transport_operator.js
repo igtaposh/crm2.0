@@ -86,9 +86,9 @@ export const create_transport_operator = async (req, res) => {
          slug,
          phone,
          address,
-         description
+         description, creator_id, creator_name
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT name FROM users WHERE id = $8 AND organization_id = $1))
        RETURNING *`,
       [
         organization_id,
@@ -98,6 +98,7 @@ export const create_transport_operator = async (req, res) => {
         phone,
         address || null,
         description || null,
+        req.user.id,
       ],
     );
 
@@ -121,7 +122,7 @@ export const list_transport_operators = async (req, res) => {
       `SELECT
          t.*,
          b.branch_name
-       FROM transport_operators t
+       FROM active_transport_operators t
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
        WHERE t.organization_id = $1
@@ -161,7 +162,7 @@ export const get_transport_operator = async (req, res) => {
       `SELECT
          t.*,
          b.branch_name
-       FROM transport_operators t
+       FROM active_transport_operators t
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
        WHERE t.id = $1 AND t.organization_id = $2`,
@@ -248,7 +249,7 @@ export const update_transport_operator = async (req, res) => {
     // Check existing operator
     const operator = await pool.query(
       `SELECT id, name, slug, branch_id
-       FROM transport_operators
+       FROM active_transport_operators
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -291,7 +292,7 @@ export const update_transport_operator = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE transport_operators SET
+      `UPDATE active_transport_operators SET
          branch_id = $1,
          name = $2,
          slug = $3,
@@ -358,7 +359,7 @@ export const update_transport_operator_status = async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE transport_operators SET
+      `UPDATE active_transport_operators SET
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
@@ -382,5 +383,26 @@ export const update_transport_operator_status = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
+  }
+};
+
+export const delete_transport_operator = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(
+      `UPDATE transport_operators SET deleted_at = NOW()
+       WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id = $3)
+       RETURNING *`,
+      [id, req.user.organization_id, req.user.branch_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Transport operator not found." });
+    }
+    return res.status(200).json({ success: true, message: "Transport operator deleted successfully." });
+  } catch (error) {
+    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid transport operator ID." });
+    if (error.code === "23503") return res.status(409).json({ success: false, message: "This transport operator is still in use." });
+    return res.status(500).json({ success: false, message: "Could not delete this transport operator." });
   }
 };
