@@ -2,9 +2,9 @@ import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_term = async (req, res) => {
-  const { branch_id, title, description } = req.body;
+  const { title, description } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
     if (!title || !description) {
@@ -203,7 +203,8 @@ export const list_active_terms = async (req, res) => {
 
 export const update_term = async (req, res) => {
   const { id } = req.params;
-  const { branch_id, title, description } = req.body;
+  let { branch_id } = req.body;
+  const { title, description } = req.body;
 
   const organization_id = req.user.organization_id;
 
@@ -264,6 +265,8 @@ export const update_term = async (req, res) => {
         message: "Term not found.",
       });
     }
+
+    if (branch_id === undefined) branch_id = term.rows[0].branch_id;
 
     // Check branch
     if (branch_id) {

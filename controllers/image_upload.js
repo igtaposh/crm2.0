@@ -71,7 +71,7 @@ export const sign_upload = async (req, res) => {
   }
   const params = {
     timestamp: Math.floor(Date.now() / 1000),
-    public_id: `crm/${organization_id}/${purpose}/${randomUUID()}`,
+    public_id: `crm/${organization_id}/${purpose}/${Math.floor(1000000000 + Math.random() * 9000000000)}`,
     upload_preset,
     overwrite: false,
   };

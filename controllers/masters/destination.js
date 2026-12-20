@@ -2,45 +2,33 @@ import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
+const destinationColumns = `id, organization_id, branch_id, title, slug, state, country,
+  description, cover_image_link, images_link, notes, status, creator_id, creator_name,
+  created_at, updated_at, deleted_at`;
+
 export const create_destination = async (req, res) => {
   const {
-    branch_id,
     title,
     state,
     country,
-    latitude,
-    longitude,
     description,
     cover_image_link,
     images_link,
     notes,
   } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
     if (
       !title ||
       !state ||
-      latitude == null ||
-      longitude == null ||
       !description ||
       !cover_image_link
     ) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
-      });
-    }
-
-    if (
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        branch_id,
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid branch ID.",
       });
     }
 
@@ -75,32 +63,6 @@ export const create_destination = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid country.",
-      });
-    }
-
-    if (
-      !["string", "number"].includes(typeof latitude) ||
-      String(latitude).trim() === "" ||
-      !Number.isFinite(Number(latitude)) ||
-      Number(latitude) < -90 ||
-      Number(latitude) > 90
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid latitude.",
-      });
-    }
-
-    if (
-      !["string", "number"].includes(typeof longitude) ||
-      String(longitude).trim() === "" ||
-      !Number.isFinite(Number(longitude)) ||
-      Number(longitude) < -180 ||
-      Number(longitude) > 180
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid longitude.",
       });
     }
 
@@ -176,16 +138,14 @@ export const create_destination = async (req, res) => {
              slug,
              state,
              country,
-             latitude,
-             longitude,
              description,
              cover_image_link,
              images_link,
              notes, creator_id, creator_name
            )
            VALUES ($1, $2, $3, $4, $5, $6,
-                   $7, $8, $9, $10, $11::jsonb, $12, $13, (SELECT name FROM users WHERE id = $13 AND organization_id = $1))
-           RETURNING *`,
+                   $7, $8, $9::jsonb, $10, $11, (SELECT name FROM users WHERE id = $11 AND organization_id = $1))
+           RETURNING ${destinationColumns}`,
           [
             organization_id,
             branch_id || null,
@@ -193,8 +153,6 @@ export const create_destination = async (req, res) => {
             slug,
             state.trim(),
             country?.trim() || "india",
-            String(latitude).trim(),
-            String(longitude).trim(),
             description.trim(),
             cover,
             JSON.stringify(gallery),
@@ -225,7 +183,7 @@ export const list_destinations = async (req, res) => {
 
   try {
     let query = `
-      SELECT * FROM active_destinations
+      SELECT ${destinationColumns} FROM active_destinations
       WHERE organization_id = $1
     `;
 
@@ -314,7 +272,7 @@ export const get_destination = async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT * FROM active_destinations
+      `SELECT ${destinationColumns} FROM active_destinations
        WHERE id = $1 AND organization_id = $2`,
       [id, organization_id],
     );
@@ -348,8 +306,6 @@ export const update_destination = async (req, res) => {
     title,
     state,
     country,
-    latitude,
-    longitude,
     description,
     cover_image_link,
     images_link,
@@ -407,18 +363,27 @@ export const update_destination = async (req, res) => {
         });
       }
 
-      const slug = await generateUniqueSlug({
-        name: title,
-        table: "destinations",
-        organization_id,
-        branch_id,
-      });
+      const current = await pool.query(
+        "SELECT title, branch_id FROM active_destinations WHERE id=$1 AND organization_id=$2",
+        [id, organization_id],
+      );
+      if (!current.rowCount)
+        return res.status(404).json({ success: false, message: "Destination not found." });
 
+      const destination = current.rows[0];
+      const nextBranch = branch_id ?? destination.branch_id;
+      if (title.trim() !== destination.title || nextBranch !== destination.branch_id) {
+        const slug = await generateUniqueSlug({
+          name: title,
+          table: "destinations",
+          organization_id,
+          branch_id: nextBranch,
+        });
+        values.push(slug);
+        fields.push(`slug = $${values.length}`);
+      }
       values.push(title.trim());
       fields.push(`title = $${values.length}`);
-
-      values.push(slug);
-      fields.push(`slug = $${values.length}`);
     }
 
     if (state !== undefined) {
@@ -451,42 +416,6 @@ export const update_destination = async (req, res) => {
 
       values.push(country.trim());
       fields.push(`country = $${values.length}`);
-    }
-
-    if (latitude !== undefined) {
-      if (
-        !["string", "number"].includes(typeof latitude) ||
-        String(latitude).trim() === "" ||
-        !Number.isFinite(Number(latitude)) ||
-        Number(latitude) < -90 ||
-        Number(latitude) > 90
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid latitude.",
-        });
-      }
-
-      values.push(String(latitude).trim());
-      fields.push(`latitude = $${values.length}`);
-    }
-
-    if (longitude !== undefined) {
-      if (
-        !["string", "number"].includes(typeof longitude) ||
-        String(longitude).trim() === "" ||
-        !Number.isFinite(Number(longitude)) ||
-        Number(longitude) < -180 ||
-        Number(longitude) > 180
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid longitude.",
-        });
-      }
-
-      values.push(String(longitude).trim());
-      fields.push(`longitude = $${values.length}`);
     }
 
     if (description !== undefined) {
@@ -566,7 +495,7 @@ export const update_destination = async (req, res) => {
            SET ${fields.join(", ")}
            WHERE id = $${values.length - 1}
            AND organization_id = $${values.length}
-           RETURNING *`,
+           RETURNING ${destinationColumns}`,
           values,
         ),
     );

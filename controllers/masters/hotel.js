@@ -4,7 +4,6 @@ import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_hotel = async (req, res) => {
   const {
-    branch_id,
     destinations,
     vendor,
     name,
@@ -19,7 +18,7 @@ export const create_hotel = async (req, res) => {
     description,
   } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
     if (
@@ -435,9 +434,9 @@ export const list_hotels_by_vendor = async (req, res) => {
 
 export const update_hotel = async (req, res) => {
   const { id } = req.params;
+  let { branch_id } = req.body;
 
   const {
-    branch_id,
     destinations,
     vendor,
     name,
@@ -632,6 +631,8 @@ export const update_hotel = async (req, res) => {
       });
     }
 
+    if (branch_id === undefined) branch_id = hotel.rows[0].branch_id;
+
     // Check branch
     if (branch_id) {
       const branch = await pool.query(
@@ -704,17 +705,17 @@ export const update_hotel = async (req, res) => {
 
     if (hotel.rows[0].destinations !== destinations.toLowerCase()) {
       const conflict = await pool.query(
-        `SELECT 1 FROM itinerary_hotels h
+        `SELECT 1 FROM quary_hotels h
          WHERE h.hotel_id = $1 AND NOT EXISTS (
-           SELECT 1 FROM itinerary_destinations d
-           WHERE d.itinerary_id = h.itinerary_id AND d.destination_id = $2
+           SELECT 1 FROM quary_destinations d
+           WHERE d.quary_id = h.quary_id AND d.destination_id = $2
          ) LIMIT 1`,
         [id, destinations],
       );
       if (conflict.rowCount) {
         return res.status(409).json({
           success: false,
-          message: "Destination is missing from a linked itinerary.",
+          message: "Destination is missing from a linked query.",
         });
       }
     }
@@ -946,49 +947,6 @@ export const update_hotel_price = async (req, res) => {
     const new_currency =
       currency?.toLowerCase() || hotel.rows[0].currency?.toLowerCase() || "inr";
 
-    // Get associated itineraries
-    const itineraries = await db.query(
-      `SELECT i.id, i.base_price, i.currency
-       FROM active_itineraries i
-       JOIN itinerary_hotels relationship
-         ON relationship.itinerary_id = i.id
-       WHERE relationship.hotel_id = $1
-         AND i.organization_id = $2
-       ORDER BY i.id
-       FOR UPDATE OF i`,
-      [id, organization_id],
-    );
-
-    // Validate itinerary prices and currencies
-    for (const itinerary of itineraries.rows) {
-      if (
-        itinerary.currency?.toLowerCase() !== new_currency ||
-        hotel.rows[0].currency?.toLowerCase() !== new_currency
-      ) {
-        await db.query("ROLLBACK");
-
-        return res.status(400).json({
-          success: false,
-          message: "Hotel and itinerary currencies must be the same.",
-        });
-      }
-
-      const new_itinerary_price = itinerary.base_price + price_difference;
-
-      if (
-        itinerary.base_price == null ||
-        new_itinerary_price < 0 ||
-        new_itinerary_price > 2147483647
-      ) {
-        await db.query("ROLLBACK");
-
-        return res.status(400).json({
-          success: false,
-          message: "Invalid resulting itinerary price.",
-        });
-      }
-    }
-
     // Update hotel price
     const result = await db.query(
       `UPDATE active_hotels SET
@@ -1009,22 +967,6 @@ export const update_hotel_price = async (req, res) => {
       ],
     );
 
-    // Update associated itinerary prices
-    const updated_itineraries = await db.query(
-      `UPDATE active_itineraries SET
-         base_price = base_price + $1,
-         updated_at = NOW()
-       WHERE id = ANY($2::uuid[])
-       AND organization_id = $3
-       AND $1 <> 0
-       RETURNING id, name, base_price, currency`,
-      [
-        price_difference,
-        itineraries.rows.map((itinerary) => itinerary.id),
-        organization_id,
-      ],
-    );
-
     await db.query("COMMIT");
 
     return res.status(200).json({
@@ -1035,8 +977,6 @@ export const update_hotel_price = async (req, res) => {
         old_base_price,
         new_base_price: base_price,
         price_difference,
-        updated_itineraries: updated_itineraries.rows,
-        total_updated_itineraries: updated_itineraries.rowCount,
       },
     });
   } catch (error) {

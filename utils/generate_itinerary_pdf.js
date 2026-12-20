@@ -10,8 +10,8 @@ export const generate_itinerary_pdf = async (data) => {
   const destinations = data.destinations || [];
   const hotels = data.hotels || [];
   const transport = data.transport || null;
-  const policy = data.policy || null;
-  const term = data.term || null;
+  const policies = data.policies ?? (data.policy ? [data.policy] : []);
+  const terms = data.terms ?? (data.term ? [data.term] : []);
   const currency = String(quary.currency || "INR").toUpperCase();
 
   const format_date = (value) => {
@@ -250,8 +250,8 @@ export const generate_itinerary_pdf = async (data) => {
       field("Vehicle", transport.vehicle_name);
       field("Vehicle type", transport.vehicle_type);
       field(
-        "Route",
-        [transport.destination_from, transport.destination_to]
+        "Destinations",
+        transport.destination_names || [transport.destination_from, transport.destination_to]
           .filter(Boolean)
           .join(" to "),
       );
@@ -266,11 +266,11 @@ export const generate_itinerary_pdf = async (data) => {
     list("Package inclusions", itinerary.inclusions);
     list("Package exclusions", itinerary.exclusions);
 
-    if (policy) {
+    for (const policy of policies) {
       section(policy.title || "Travel policy");
       paragraph(policy.description);
     }
-    if (term) {
+    for (const term of terms) {
       section(term.title || "Terms and conditions");
       paragraph(term.description);
     }

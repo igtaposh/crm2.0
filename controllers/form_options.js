@@ -29,7 +29,7 @@ export async function queryOptions(req, res) {
   ) {
     data.client = (
       await pool.query(
-        `SELECT id, name FROM active_clients ${scope} ORDER BY name`,
+        `SELECT id, COALESCE(NULLIF(name, ''), company_name, 'Unnamed client') AS name FROM active_clients ${scope} ORDER BY name`,
         params,
       )
     ).rows;
@@ -52,25 +52,13 @@ export async function queryOptions(req, res) {
 export async function itineraryOptions(req, res) {
   const data = await commonOptions(req.user);
   const params = [req.user.organization_id, req.user.branch_id];
-  data.hotel_ids = (
-    await pool.query(
-      `SELECT id, name, destinations FROM active_hotels ${scope} ORDER BY name`,
-      params,
-    )
-  ).rows;
-  data.transport = (
-    await pool.query(
-      `SELECT id, vehicle_name FROM active_transports ${scope} ORDER BY vehicle_name`,
-      params,
-    )
-  ).rows;
-  data.policy = (
+  data.policy_ids = (
     await pool.query(
       `SELECT id, title FROM active_policies ${scope} ORDER BY title`,
       params,
     )
   ).rows;
-  data.term = (
+  data.term_ids = (
     await pool.query(
       `SELECT id, title FROM active_terms ${scope} ORDER BY title`,
       params,

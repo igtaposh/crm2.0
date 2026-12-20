@@ -29,6 +29,8 @@ async function context(db, req, lock = false) {
   const { rows: quaries } = await db.query(
     `SELECT
         id AS quary_id,
+        adults, childs,
+        (SELECT transport_id FROM quary_transport WHERE quary_id=quaries.id) AS transport,
         organization_id,
         branch_id,
         quary_no,
@@ -71,11 +73,11 @@ async function context(db, req, lock = false) {
 
   // Get itinerary details
   const { rows: itineraries } = await db.query(
-    `SELECT id, adults, childs, transport
+    `SELECT id
      FROM active_itineraries
      WHERE id = $1
        AND organization_id = $2
-       AND branch_id = $3
+       AND branch_id IS NOT DISTINCT FROM $3
        AND status = 'active'`,
     [quary.itinerary_id, quary.organization_id, quary.branch_id],
   );
@@ -99,7 +101,7 @@ async function context(db, req, lock = false) {
        FROM itineraries
        WHERE id = $1
          AND organization_id = $2
-         AND branch_id <> $3`,
+         AND branch_id IS DISTINCT FROM $3`,
       [quary.itinerary_id, quary.organization_id, quary.branch_id],
     );
 
@@ -110,9 +112,8 @@ async function context(db, req, lock = false) {
       booking_error =
         "The attached itinerary is inactive or unavailable. Assign an active itinerary.";
     }
-  } else if (itinerary.adults === 0 && itinerary.childs === 0) {
-    booking_error =
-      "Add at least one traveller to the itinerary before booking.";
+  } else if (quary.adults === 0 && quary.childs === 0) {
+    booking_error = "Add at least one traveller to the query before booking.";
   }
 
   // Prepare booking information
@@ -128,9 +129,9 @@ async function context(db, req, lock = false) {
     date_to: quary.date_to,
     client: client.name,
     itinerary_id: itinerary?.id ?? null,
-    adults: itinerary?.adults ?? null,
-    childs: itinerary?.childs ?? null,
-    transport: itinerary?.transport ?? null,
+    adults: quary.adults,
+    childs: quary.childs,
+    transport: quary.transport,
   };
 
   // Get attached destinations
@@ -153,14 +154,7 @@ async function context(db, req, lock = false) {
     [quary.organization_id, quary.branch_id, booking_context.itinerary_id],
   );
 
-  const destination_ids = [];
-  const destination_titles = [];
-
-  for (const destination of destinations) {
-    destination_ids.push(destination.id);
-
-    destination_titles.push(destination.title.trim().toLowerCase());
-  }
+  const destination_ids = destinations.map(item => item.id);
 
   // Get attached hotels
   const { rows: hotels } = await db.query(
@@ -170,10 +164,10 @@ async function context(db, req, lock = false) {
         hotel.phone,
         hotel.destinations AS destination_id
 
-     FROM itinerary_hotels
+     FROM quary_hotels
 
      JOIN active_hotels hotel
-       ON hotel.id = itinerary_hotels.hotel_id
+       ON hotel.id = quary_hotels.hotel_id
 
      JOIN active_hotel_vendors vendor
        ON vendor.id = hotel.vendor
@@ -181,17 +175,12 @@ async function context(db, req, lock = false) {
 
      WHERE hotel.organization_id = $1
        AND (hotel.branch_id IS NULL OR hotel.branch_id = $2)
-       AND itinerary_hotels.itinerary_id = $3
+       AND quary_hotels.quary_id = $3
        AND hotel.status = 'active'
        AND hotel.destinations = ANY($4::uuid[])
 
-     ORDER BY itinerary_hotels.checkin_order`,
-    [
-      quary.organization_id,
-      quary.branch_id,
-      booking_context.itinerary_id,
-      destination_ids,
-    ],
+     ORDER BY quary_hotels.checkin_order`,
+    [quary.organization_id, quary.branch_id, quary.quary_id, destination_ids],
   );
 
   // Get available vehicles
@@ -202,13 +191,13 @@ async function context(db, req, lock = false) {
         transport.vehicle_type,
         transport.vehicle_number,
         transport.phone,
-        transport.destination_from,
-        transport.destination_to,
+        coverage.destination_names,
         operator.name AS operator,
         operator.phone AS operator_phone,
         transport.id = $3 AS attached
 
      FROM active_transports transport
+     LEFT JOIN transport_coverage coverage ON coverage.transport_id=transport.id
 
      JOIN active_transport_operators operator
        ON operator.id = transport.operator
@@ -231,10 +220,7 @@ async function context(db, req, lock = false) {
 
        AND (
          transport.id = $3
-         OR (
-           LOWER(TRIM(transport.destination_from)) = ANY($4::text[])
-           AND LOWER(TRIM(transport.destination_to)) = ANY($4::text[])
-         )
+         OR coverage.destination_ids && $4::uuid[]
        )
 
      ORDER BY attached DESC, transport.vehicle_name`,
@@ -242,7 +228,7 @@ async function context(db, req, lock = false) {
       quary.organization_id,
       quary.branch_id,
       booking_context.transport,
-      destination_titles,
+      destination_ids,
     ],
   );
 
@@ -330,7 +316,7 @@ export async function list_bookings(req, res, next) {
 
        WHERE booking.quary_id = $1
          AND booking.organization_id = $2
-         AND booking.branch_id = $3
+         AND booking.branch_id IS NOT DISTINCT FROM $3
 
        ORDER BY booking.created_at DESC`,
       [
@@ -409,7 +395,7 @@ export async function list_bookings(req, res, next) {
 
        WHERE quary_id = $1
          AND organization_id = $2
-         AND branch_id = $3
+         AND branch_id IS NOT DISTINCT FROM $3
 
          AND (
            $4 OR notification_type NOT IN (
@@ -580,19 +566,8 @@ export async function create_booking(req, res) {
         `${destination} • ${start_date} to ${end_date} ` +
         `• ${days} days / ${nights} nights`;
     } else {
-      const route = [];
-
-      if (resource.destination_from) {
-        route.push(resource.destination_from);
-      }
-
-      if (resource.destination_to) {
-        route.push(resource.destination_to);
-      }
-
-      destination = route.join(" → ");
-
-      travel = `${destination} • ${start_date}`;
+      destination = resource.destination_names || "";
+      travel = [destination, start_date].filter(Boolean).join(" • ");
     }
 
     // Prepare booking details
@@ -774,7 +749,7 @@ export async function renew_request(req, res) {
        WHERE id = $2
          AND quary_id = $3
          AND organization_id = $4
-         AND branch_id = $5
+         AND branch_id IS NOT DISTINCT FROM $5
          AND itinerary_id = $6
          AND token_hash IS NOT NULL
          AND expires_at <= NOW()
@@ -925,7 +900,7 @@ export async function resend_message(req, res) {
        WHERE id = $1
          AND quary_id = $2
          AND organization_id = $3
-         AND branch_id = $4
+         AND branch_id IS NOT DISTINCT FROM $4
 
        FOR UPDATE`,
       [message_id, quary.id, quary.organization_id, quary.branch_id],
@@ -991,7 +966,7 @@ export async function resend_message(req, res) {
            AND expires_at > NOW()
            AND quary_id = $3
            AND organization_id = $4
-           AND branch_id = $5
+           AND branch_id IS NOT DISTINCT FROM $5
 
          FOR UPDATE`,
         [
@@ -1103,7 +1078,7 @@ export async function manual_document(req, res, next) {
        JOIN quaries quary
          ON quary.id = message.quary_id
          AND quary.organization_id = message.organization_id
-         AND quary.branch_id = message.branch_id
+         AND quary.branch_id IS NOT DISTINCT FROM message.branch_id
 
        CROSS JOIN jsonb_array_elements(email.documents) file
 
@@ -1233,7 +1208,7 @@ export async function supplier_response(req, res) {
 
        JOIN active_quaries quary
          ON quary.id = booking.quary_id
-         AND quary.branch_id = booking.branch_id
+         AND quary.branch_id IS NOT DISTINCT FROM booking.branch_id
          AND quary.organization_id = booking.organization_id
 
        JOIN active_clients client

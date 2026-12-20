@@ -2,18 +2,54 @@ import { ImageError, save_with_images } from "../../utils/image_upload.js";
 import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
+class DestinationError extends Error {}
+
+function vehicleDetails({
+  stars,
+  destination_from,
+  destination_to,
+  ...vehicle
+}) {
+  return vehicle;
+}
+
+// This runs in the same transaction as the vehicle and image changes.
+async function saveDestinations(db, vehicle, ids) {
+  if (!vehicle || ids === undefined) return;
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  if (
+    !Array.isArray(ids) ||
+    !ids.every((id) => typeof id === "string" && uuid.test(id))
+  )
+    throw new DestinationError("Invalid destinations.");
+  const available = await db.query(
+    `SELECT id FROM active_destinations WHERE organization_id=$1
+      AND (branch_id IS NULL OR branch_id=$2) AND id=ANY($3::uuid[])`,
+    [vehicle.organization_id, vehicle.branch_id, ids],
+  );
+  if (available.rowCount !== ids.length)
+    throw new DestinationError(
+      "Select distinct destinations available to this branch.",
+    );
+  await db.query("DELETE FROM transport_destinations WHERE transport_id=$1", [
+    vehicle.id,
+  ]);
+  await db.query(
+    `INSERT INTO transport_destinations (transport_id,destination_id,position)
+     SELECT $1,id,position FROM unnest($2::uuid[]) WITH ORDINALITY AS chosen(id,position)`,
+    [vehicle.id, ids],
+  );
+  vehicle.destination_ids = ids;
+}
+
 export const create_transport = async (req, res) => {
   const {
-    branch_id,
     operator,
     vehicle_type,
     vehicle_name,
     vehicle_number,
     location,
-    destination_from,
-    destination_to,
     phone,
-    stars,
     cover_image_link,
     images_link,
     price_valid_from,
@@ -23,7 +59,7 @@ export const create_transport = async (req, res) => {
     description,
   } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
     if (
@@ -108,42 +144,12 @@ export const create_transport = async (req, res) => {
     }
 
     if (
-      destination_from != null &&
-      (typeof destination_from !== "string" || destination_from.length > 150)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid starting destination.",
-      });
-    }
-
-    if (
-      destination_to != null &&
-      (typeof destination_to !== "string" || destination_to.length > 150)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid ending destination.",
-      });
-    }
-
-    if (
       phone != null &&
       (typeof phone !== "string" || !/^[6-9]\d{9}$/.test(phone))
     ) {
       return res.status(400).json({
         success: false,
         message: "Invalid phone number.",
-      });
-    }
-
-    if (
-      stars !== undefined &&
-      (!Number.isInteger(stars) || stars < 0 || stars > 5)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Stars must be between 0 and 5.",
       });
     }
 
@@ -270,8 +276,8 @@ export const create_transport = async (req, res) => {
     const result = await save_with_images(
       req,
       "transports",
-      (db, cover, gallery) =>
-        db.query(
+      async (db, cover, gallery) => {
+        const saved = await db.query(
           `INSERT INTO transports
            (
              organization_id,
@@ -282,10 +288,7 @@ export const create_transport = async (req, res) => {
              slug,
              vehicle_number,
              location,
-             destination_from,
-             destination_to,
              phone,
-             stars,
              cover_image_link,
              images_link,
              price_valid_from,
@@ -297,8 +300,7 @@ export const create_transport = async (req, res) => {
            VALUES (
              $1, $2, $3, $4, $5,
              $6, $7, $8, $9, $10,
-             $11, $12, $13, $14::jsonb, $15,
-             $16, $17, $18, $19, $20, (SELECT name FROM users WHERE id = $20 AND organization_id = $1))
+             $11::jsonb, $12, $13, $14, $15, $16, $17, (SELECT name FROM users WHERE id = $17 AND organization_id = $1))
            RETURNING *`,
           [
             organization_id,
@@ -309,10 +311,7 @@ export const create_transport = async (req, res) => {
             slug,
             vehicle_number.trim().toUpperCase(),
             location || null,
-            destination_from || null,
-            destination_to || null,
             phone || null,
-            stars ?? 0,
             cover,
             JSON.stringify(gallery),
             price_valid_from,
@@ -322,17 +321,24 @@ export const create_transport = async (req, res) => {
             description || null,
             req.user.id,
           ],
-        ),
+        );
+        await saveDestinations(db, saved.rows[0], req.body.destination_ids);
+        return saved;
+      },
     );
 
     return res.status(201).json({
       success: true,
       message: "Transport created successfully.",
-      data: result.rows[0],
+      data: vehicleDetails(result.rows[0]),
     });
   } catch (error) {
+    if (error instanceof DestinationError)
+      return res.status(400).json({ success: false, message: error.message });
     if (error instanceof ImageError)
-      return res.status(error.status).json({ success: false, message: error.message });
+      return res
+        .status(error.status)
+        .json({ success: false, message: error.message });
 
     return res
       .status(500)
@@ -346,12 +352,13 @@ export const list_transports = async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT
-         t.*,
+         t.*, COALESCE(c.destination_ids, ARRAY[]::uuid[]) AS destination_ids, c.destination_names,
          o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.phone AS operator_phone,
          o.status AS operator_status,
          b.branch_name
        FROM active_transports t
+       LEFT JOIN transport_coverage c ON c.transport_id=t.id
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        LEFT JOIN branches b ON b.id = t.branch_id
@@ -364,7 +371,7 @@ export const list_transports = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Transports fetched successfully.",
-      data: result.rows,
+      data: result.rows.map(vehicleDetails),
     });
   } catch (error) {
     return res
@@ -391,13 +398,14 @@ export const get_transport = async (req, res) => {
 
     const result = await pool.query(
       `SELECT
-         t.*,
+         t.*, COALESCE(c.destination_ids, ARRAY[]::uuid[]) AS destination_ids, c.destination_names,
          o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.phone AS operator_phone,
          o.address AS operator_address,
          o.status AS operator_status,
          b.branch_name
        FROM active_transports t
+       LEFT JOIN transport_coverage c ON c.transport_id=t.id
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        LEFT JOIN branches b ON b.id = t.branch_id
@@ -416,7 +424,7 @@ export const get_transport = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Transport fetched successfully.",
-      data: result.rows[0],
+      data: vehicleDetails(result.rows[0]),
     });
   } catch (error) {
     return res
@@ -426,7 +434,7 @@ export const get_transport = async (req, res) => {
 };
 
 export const list_transports_by_operator = async (req, res) => {
-  const  operator_id  = req.params.id;
+  const operator_id = req.params.id;
   const organization_id = req.user.organization_id;
 
   try {
@@ -443,10 +451,11 @@ export const list_transports_by_operator = async (req, res) => {
 
     const result = await pool.query(
       `SELECT
-         t.*,
+         t.*, COALESCE(c.destination_ids, ARRAY[]::uuid[]) AS destination_ids, c.destination_names,
          o.name AS operator_name, o.deleted_at AS operator_name_deleted_at,
          o.status AS operator_status
        FROM active_transports t
+       LEFT JOIN transport_coverage c ON c.transport_id=t.id
        JOIN transport_operators o ON o.id = t.operator
          AND o.organization_id = t.organization_id
        WHERE t.operator = $1
@@ -458,7 +467,7 @@ export const list_transports_by_operator = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Transports fetched successfully.",
-      data: result.rows,
+      data: result.rows.map(vehicleDetails),
     });
   } catch (error) {
     return res
@@ -469,18 +478,15 @@ export const list_transports_by_operator = async (req, res) => {
 
 export const update_transport = async (req, res) => {
   const { id } = req.params;
+  let { branch_id } = req.body;
 
   const {
-    branch_id,
     operator,
     vehicle_type,
     vehicle_name,
     vehicle_number,
     location,
-    destination_from,
-    destination_to,
     phone,
-    stars,
     cover_image_link,
     images_link,
     description,
@@ -500,12 +506,7 @@ export const update_transport = async (req, res) => {
       });
     }
 
-    if (
-      !operator ||
-      !vehicle_type ||
-      !vehicle_name ||
-      !vehicle_number
-    ) {
+    if (!operator || !vehicle_type || !vehicle_name || !vehicle_number) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
@@ -579,39 +580,12 @@ export const update_transport = async (req, res) => {
     }
 
     if (
-      destination_from != null &&
-      (typeof destination_from !== "string" || destination_from.length > 150)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid starting destination.",
-      });
-    }
-
-    if (
-      destination_to != null &&
-      (typeof destination_to !== "string" || destination_to.length > 150)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid ending destination.",
-      });
-    }
-
-    if (
       phone != null &&
       (typeof phone !== "string" || !/^[6-9]\d{9}$/.test(phone))
     ) {
       return res.status(400).json({
         success: false,
         message: "Invalid phone number.",
-      });
-    }
-
-    if (!Number.isInteger(stars) || stars < 0 || stars > 5) {
-      return res.status(400).json({
-        success: false,
-        message: "Stars must be between 0 and 5.",
       });
     }
 
@@ -662,6 +636,8 @@ export const update_transport = async (req, res) => {
       });
     }
 
+    if (branch_id === undefined) branch_id = transport.rows[0].branch_id;
+
     // Check branch
     if (branch_id) {
       const branch = await pool.query(
@@ -711,8 +687,8 @@ export const update_transport = async (req, res) => {
     const result = await save_with_images(
       req,
       "transports",
-      (db, cover, gallery) =>
-        db.query(
+      async (db, cover, gallery) => {
+        const saved = await db.query(
           `UPDATE active_transports SET
              branch_id = $1,
              operator = $2,
@@ -721,15 +697,12 @@ export const update_transport = async (req, res) => {
              slug = $5,
              vehicle_number = $6,
              location = $7,
-             destination_from = $8,
-             destination_to = $9,
-             phone = $10,
-             stars = $11,
-             cover_image_link = $12,
-             images_link = $13::jsonb,
-             description = $14,
+             phone = $8,
+             cover_image_link = $9,
+             images_link = $10::jsonb,
+             description = $11,
              updated_at = NOW()
-           WHERE id = $15 AND organization_id = $16
+           WHERE id = $12 AND organization_id = $13
            RETURNING *`,
           [
             branch_id || null,
@@ -739,17 +712,17 @@ export const update_transport = async (req, res) => {
             slug,
             vehicle_number.trim().toUpperCase(),
             location || null,
-            destination_from || null,
-            destination_to || null,
             phone || null,
-            stars,
             cover,
             JSON.stringify(gallery),
             description || null,
             id,
             organization_id,
           ],
-        ),
+        );
+        await saveDestinations(db, saved.rows[0], req.body.destination_ids);
+        return saved;
+      },
     );
 
     if (!result.rowCount) {
@@ -762,11 +735,15 @@ export const update_transport = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Transport updated successfully.",
-      data: result.rows[0],
+      data: vehicleDetails(result.rows[0]),
     });
   } catch (error) {
+    if (error instanceof DestinationError)
+      return res.status(400).json({ success: false, message: error.message });
     if (error instanceof ImageError)
-      return res.status(error.status).json({ success: false, message: error.message });
+      return res
+        .status(error.status)
+        .json({ success: false, message: error.message });
 
     return res.status(500).json({
       success: false,
@@ -819,7 +796,7 @@ export const update_transport_status = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Transport status updated successfully.",
-      data: result.rows[0],
+      data: vehicleDetails(result.rows[0]),
     });
   } catch (error) {
     return res
@@ -929,47 +906,6 @@ export const update_transport_price = async (req, res) => {
       transport.rows[0].currency?.toLowerCase() ||
       "inr";
 
-    // Get associated itineraries
-    const itineraries = await db.query(
-      `SELECT id, base_price, currency
-       FROM active_itineraries
-       WHERE transport = $1
-       AND organization_id = $2
-       ORDER BY id
-       FOR UPDATE`,
-      [id, organization_id],
-    );
-
-    // Validate associated itinerary prices
-    for (const itinerary of itineraries.rows) {
-      if (
-        itinerary.currency?.toLowerCase() !== new_currency ||
-        transport.rows[0].currency?.toLowerCase() !== new_currency
-      ) {
-        await db.query("ROLLBACK");
-
-        return res.status(400).json({
-          success: false,
-          message: "Transport and itinerary currencies must be the same.",
-        });
-      }
-
-      const new_itinerary_price = itinerary.base_price + price_difference;
-
-      if (
-        itinerary.base_price == null ||
-        new_itinerary_price < 0 ||
-        new_itinerary_price > 2147483647
-      ) {
-        await db.query("ROLLBACK");
-
-        return res.status(400).json({
-          success: false,
-          message: "Invalid resulting itinerary price.",
-        });
-      }
-    }
-
     // Update transport price
     const result = await db.query(
       `UPDATE active_transports SET
@@ -990,30 +926,16 @@ export const update_transport_price = async (req, res) => {
       ],
     );
 
-    // Update associated itinerary prices
-    const updated_itineraries = await db.query(
-      `UPDATE active_itineraries SET
-         base_price = base_price + $1,
-         updated_at = NOW()
-       WHERE transport = $2
-       AND organization_id = $3
-       AND $1 <> 0
-       RETURNING id, name, base_price, currency`,
-      [price_difference, id, organization_id],
-    );
-
     await db.query("COMMIT");
 
     return res.status(200).json({
       success: true,
       message: "Transport price updated successfully.",
       data: {
-        transport: result.rows[0],
+        transport: vehicleDetails(result.rows[0]),
         old_base_price,
         new_base_price: base_price,
         price_difference,
-        updated_itineraries: updated_itineraries.rows,
-        total_updated_itineraries: updated_itineraries.rowCount,
       },
     });
   } catch (error) {
@@ -1047,12 +969,24 @@ export const delete_transport = async (req, res) => {
       [id, req.user.organization_id, req.user.branch_id],
     );
     if (!result.rowCount) {
-      return res.status(404).json({ success: false, message: "Vehicle not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Vehicle not found." });
     }
-    return res.status(200).json({ success: true, message: "Vehicle deleted successfully." });
+    return res
+      .status(200)
+      .json({ success: true, message: "Vehicle deleted successfully." });
   } catch (error) {
-    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid vehicle ID." });
-    if (error.code === "23503") return res.status(409).json({ success: false, message: "This vehicle is still in use." });
-    return res.status(500).json({ success: false, message: "Could not delete this vehicle." });
+    if (error.code === "22P02")
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid vehicle ID." });
+    if (error.code === "23503")
+      return res
+        .status(409)
+        .json({ success: false, message: "This vehicle is still in use." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not delete this vehicle." });
   }
 };

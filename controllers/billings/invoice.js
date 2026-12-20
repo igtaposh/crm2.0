@@ -17,7 +17,7 @@ export const list_invoices = async (req, res) => {
          AND q.organization_id = i.organization_id
        JOIN clients c ON c.id = i.client
          AND c.organization_id = i.organization_id
-       JOIN branches b ON b.id = i.branch_id
+       LEFT JOIN branches b ON b.id = i.branch_id
          AND b.organization_id = i.organization_id
        LEFT JOIN users u ON u.id = i.fulfield_by
          AND u.organization_id = i.organization_id

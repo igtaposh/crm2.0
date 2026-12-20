@@ -58,7 +58,7 @@ export const get_quary_email_snapshot = async (
      JOIN clients c ON c.id = q.client
        AND c.organization_id = q.organization_id
      JOIN organizations o ON o.id = q.organization_id
-     JOIN branches b ON b.id = q.branch_id
+     LEFT JOIN branches b ON b.id = q.branch_id
        AND b.organization_id = q.organization_id
      LEFT JOIN itineraries i ON i.id = q.itinerary_id
        AND i.organization_id = q.organization_id
@@ -161,14 +161,14 @@ export const get_itinerary_pdf_snapshot = async (db, snapshot) => {
     `SELECT
        id,
        name,
-       transport,
-       policy,
-       term,
+       (SELECT transport_id FROM quary_transport WHERE quary_id=$3) AS transport,
+       (SELECT policies FROM itinerary_documents WHERE itinerary_id=$1) AS policies,
+       (SELECT terms FROM itinerary_documents WHERE itinerary_id=$1) AS terms,
        inclusions,
        exclusions
      FROM itineraries
      WHERE id = $1 AND organization_id = $2`,
-    [quary.itinerary_id, organization.id],
+    [quary.itinerary_id, organization.id, quary.id],
   );
 
   if (!itinerary_result.rowCount) {
@@ -238,16 +238,16 @@ export const get_itinerary_pdf_snapshot = async (db, snapshot) => {
        h.cover_image_link,
        d.title AS destination_name,
        relation.checkin_order
-     FROM itinerary_hotels relation
+     FROM quary_hotels relation
      JOIN hotels h ON h.id = relation.hotel_id
        AND h.organization_id = $2
      JOIN destinations d ON d.id = h.destinations
        AND d.organization_id = h.organization_id
-     JOIN itineraries i ON i.id = relation.itinerary_id
+     JOIN quaries i ON i.id = relation.quary_id
        AND i.organization_id = h.organization_id
-     WHERE relation.itinerary_id = $1
+     WHERE relation.quary_id = $1
      ORDER BY relation.checkin_order`,
-    [itinerary.id, organization.id],
+    [quary.id, organization.id],
   );
 
   let transport = null;
@@ -256,37 +256,15 @@ export const get_itinerary_pdf_snapshot = async (db, snapshot) => {
       `SELECT
          vehicle_name,
          vehicle_type,
-         destination_from,
-         destination_to,
+         coverage.destination_names,
          description,
          cover_image_link
        FROM transports
+       LEFT JOIN transport_coverage coverage ON coverage.transport_id=transports.id
        WHERE id = $1 AND organization_id = $2`,
       [itinerary.transport, organization.id],
     );
     transport = transport_result.rows[0] || null;
-  }
-
-  let policy = null;
-  if (itinerary.policy) {
-    const policy_result = await db.query(
-      `SELECT title, description
-       FROM policies
-       WHERE id = $1 AND organization_id = $2`,
-      [itinerary.policy, organization.id],
-    );
-    policy = policy_result.rows[0] || null;
-  }
-
-  let term = null;
-  if (itinerary.term) {
-    const term_result = await db.query(
-      `SELECT title, description
-       FROM terms
-       WHERE id = $1 AND organization_id = $2`,
-      [itinerary.term, organization.id],
-    );
-    term = term_result.rows[0] || null;
   }
 
   return {
@@ -302,8 +280,8 @@ export const get_itinerary_pdf_snapshot = async (db, snapshot) => {
       destinations: destination_result.rows,
       hotels: hotels_result.rows,
       transport,
-      policy,
-      term,
+      policies:itinerary.policies,
+      terms:itinerary.terms,
     },
   };
 };

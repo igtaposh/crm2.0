@@ -2,9 +2,9 @@ import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_transport_operator = async (req, res) => {
-  const { branch_id, name, phone, address, description } = req.body;
+  const { name, phone, address, description } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
     if (!name || !phone) {
@@ -190,7 +190,8 @@ export const get_transport_operator = async (req, res) => {
 
 export const update_transport_operator = async (req, res) => {
   const { id } = req.params;
-  const { branch_id, name, phone, address, description } = req.body;
+  let { branch_id } = req.body;
+  const { name, phone, address, description } = req.body;
 
   const organization_id = req.user.organization_id;
 
@@ -260,6 +261,8 @@ export const update_transport_operator = async (req, res) => {
         message: "Transport operator not found.",
       });
     }
+
+    if (branch_id === undefined) branch_id = operator.rows[0].branch_id;
 
     // Check branch
     if (branch_id) {

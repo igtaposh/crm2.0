@@ -1,3 +1,4 @@
+import { getPlanner } from "../../controllers/quaries/planner.js";
 import { queryOptions } from "../../controllers/form_options.js";
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
@@ -16,6 +17,12 @@ import {
 } from "../../controllers/quaries/quary.js";
 
 const router = express.Router();
+router.get(
+  "/planner/:id",
+  authenticate,
+  check_permission("quaries", "read", "create"),
+  getPlanner,
+);
 router.get(
   "/form-options",
   authenticate,

@@ -11,7 +11,7 @@ The routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to c
 - A typical error is `{"success":false,"message":"Invalid branch ID."}`. Expect 200 for success, 201 for creation, 400 for invalid input, 401 for missing or expired credentials, 403 for denied access, 404 for missing records, 409 for conflicts, 413 for oversized bodies, 429 for rate limits and 500 for server errors.
 - The API allows 300 requests per 15 minutes per IP. Each login limiter counts 15 failed requests per 15 minutes. OTP send and verify limits are 3 and 5 per 10 minutes respectively. Codes and reset tokens expire after 10 minutes.
 - The legacy input `password_hash` accepts a new password over HTTPS. The server hashes it. User passwords need at least eight characters, an uppercase letter, a digit and a special character, within 72 bytes. Super admin passwords use 8–64 characters with uppercase, lowercase, a digit and one of `@$!%*?&#`.
-- Dates use calendar days. Use distinct IDs in itinerary arrays in visit and check-in order. Pass `[]` for no hotels. On itinerary update, send the current base price before the selected hotel difference. Use dedicated price routes for catalog changes.
+- Itineraries store reusable routes and package prices. Dates and guest counts come from each query. Hotel and vehicle rates are managed independently.
 - Payment requests require a fresh UUID in the JSON field `idempotency_key`. Reuse that key with the same quary and payment details for a retry. Conflicting amounts, methods, notes or directions return 409. The header alone is insufficient. Use `partial` for a remaining balance, `paid` or `completed` to settle and `refunded` for a debit.
 - A first credit queues an invoice and an itinerary when available. Missing itinerary details can produce a later follow-up. Later credits queue an invoice only. Refunds do not create invoices.
 
@@ -110,6 +110,8 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 }
 ```
 
+For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles, transport operators, policies and terms, omit `branch_id` on creation. The server uses the signed-in user’s branch or stores NULL for an organization-wide record.
+
 ## Organization profile and requests
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
@@ -165,21 +167,18 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/destination/create` | POST | User · destinations.create | — | — | `branch_id`: UUID (required)<br>`title`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`latitude`: number or numeric string (required)<br>`longitude`: number or numeric string (required)<br>`description`: string (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Create destination |
+| `/api/destination/create` | POST | User · destinations.create | — | — | `title`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`description`: string (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Create destination |
 | `/api/destination/all` | GET | User · destinations.read | — | `branch_id`: UUID (optional)<br>`status`: active / inactive (optional)<br>`search`: string (optional) | — | List destinations |
 | `/api/destination/me/:id` | GET | User · destinations.read | `id`: UUID (required) | — | — | Get destination |
-| `/api/destination/update/:id` | PATCH | User · destinations.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`title`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`latitude`: number or numeric string (optional)<br>`longitude`: number or numeric string (optional)<br>`description`: string (optional)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Update destination with at least one field |
+| `/api/destination/update/:id` | PATCH | User · destinations.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`title`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`description`: string (optional)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional) | Update destination with at least one field |
 | `/api/destination/update/status/:id` | PATCH | User · destinations.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update destination status |
 
 **POST `/api/destination/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "title": "Pune",
   "state": "Maharashtra",
-  "latitude": 18.52,
-  "longitude": 73.85,
   "description": "City walk",
   "cover_image_link": "https://example.invalid/view.jpg"
 }
@@ -192,8 +191,6 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
   "branch_id": "{{branch_id}}",
   "title": "Pune Revised",
   "state": "Maharashtra",
-  "latitude": 18.52,
-  "longitude": 73.85,
   "description": "City walk",
   "cover_image_link": "https://example.invalid/view.jpg"
 }
@@ -203,7 +200,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/hotel-vendor/create` | POST | User · vendors.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
+| `/api/hotel-vendor/create` | POST | User · vendors.create | — | — | `name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
 | `/api/hotel-vendor/all` | GET | User · vendors.read | — | `branch_id`: UUID (optional)<br>`destination_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
 | `/api/hotel-vendor/me/:id` | GET | User · vendors.read | `id`: UUID (required) | — | — | Get hotel vendor |
 | `/api/hotel-vendor/update/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (optional) | Update hotel vendor with at least one field |
@@ -213,7 +210,6 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "name": "Valley Stays",
   "phone": "9000000001",
   "destination_ids": [
@@ -241,19 +237,18 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/hotel/create` | POST | User · hotels.create | — | — | `branch_id`: UUID (optional)<br>`destinations`: UUID (required)<br>`vendor`: UUID (required)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 1–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create hotel |
+| `/api/hotel/create` | POST | User · hotels.create | — | — | `destinations`: UUID (required)<br>`vendor`: UUID (required)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 1–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create hotel |
 | `/api/hotel/all` | GET | User · hotels.read | — | — | — | List hotels |
 | `/api/hotel/all/destination/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | List hotels by destination |
 | `/api/hotel/all/vendor/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | List hotels by vendor |
 | `/api/hotel/update/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`destinations`: UUID (required)<br>`vendor`: UUID (required)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 1–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Update hotel details using the current price |
 | `/api/hotel/update/status/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update hotel status |
-| `/api/hotel/update/price/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Apply the price difference to linked itineraries |
+| `/api/hotel/update/price/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Update the catalog rate |
 
 **POST `/api/hotel/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "name": "Pearl Lodge",
   "destinations": "{{destination_id}}",
   "vendor": "{{hotel_vendor_id}}",
@@ -287,7 +282,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/transport-operator/create` | POST | User · operators.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Create transport operator |
+| `/api/transport-operator/create` | POST | User · operators.create | — | — | `name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Create transport operator |
 | `/api/transport-operator/all` | GET | User · operators.read | — | — | — | List transport operators |
 | `/api/transport-operator/me/:id` | GET | User · operators.read | `id`: UUID (required) | — | — | Get transport operator |
 | `/api/transport-operator/update/:id` | PATCH | User · operators.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Update transport operator |
@@ -297,24 +292,23 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/transport/create` | POST | User · transports.create | — | — | `branch_id`: UUID (optional)<br>`operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_from`: string (optional)<br>`destination_to`: string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 0–5 (optional)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create transport |
+| `/api/transport/create` | POST | User · transports.create | — | — | `operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_ids`: UUID[] (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`description`: string (optional) | Create transport |
 | `/api/transport/me/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | Get transport |
 | `/api/transport/all` | GET | User · transports.read | — | — | — | List transports |
 | `/api/transport/all/operator/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | List transports by operator |
-| `/api/transport/update/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_from`: string (optional)<br>`destination_to`: string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`stars`: integer 0–5 (required)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`description`: string (optional) | Update transport |
+| `/api/transport/update/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`operator`: UUID (required)<br>`vehicle_type`: string (required)<br>`vehicle_name`: string (required)<br>`vehicle_number`: string (required)<br>`location`: string (optional)<br>`destination_ids`: UUID[] (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`cover_image_link`: URL (required)<br>`images_link`: URL[] (optional)<br>`description`: string (optional) | Update transport |
 | `/api/transport/update/status/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update transport status |
-| `/api/transport/update/price/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Apply the price difference to linked itineraries |
+| `/api/transport/update/price/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`price_valid_from`: YYYY-MM-DD (required)<br>`price_valid_to`: YYYY-MM-DD (required) | Update the catalog rate |
 
 **POST `/api/transport/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "operator": "{{transport_operator_id}}",
   "vehicle_type": "Van",
   "vehicle_name": "Tour Van",
   "vehicle_number": "MH12QA1234",
-  "stars": 4,
+  "destination_ids": ["{{destination_id}}"],
   "cover_image_link": "https://example.invalid/view.jpg",
   "base_price": 1000,
   "price_valid_from": "2034-01-01",
@@ -332,7 +326,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
   "vehicle_type": "Van",
   "vehicle_name": "Tour Van",
   "vehicle_number": "MH12QA1234",
-  "stars": 4,
+  "destination_ids": ["{{destination_id}}"],
   "cover_image_link": "https://example.invalid/view.jpg"
 }
 ```
@@ -341,7 +335,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/policy/create` | POST | User · policies.create | — | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Create policy |
+| `/api/policy/create` | POST | User · policies.create | — | — | `title`: string (required)<br>`description`: string (required) | Create policy |
 | `/api/policy/all` | GET | User · policies.read | — | — | — | List policies |
 | `/api/policy/all/active` | GET | User · policies.read | — | — | — | List active policies |
 | `/api/policy/me/:id` | GET | User · policies.read | `id`: UUID (required) | — | — | Get policy |
@@ -352,7 +346,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/term/create` | POST | User · terms.create | — | — | `branch_id`: UUID (optional)<br>`title`: string (required)<br>`description`: string (required) | Create term |
+| `/api/term/create` | POST | User · terms.create | — | — | `title`: string (required)<br>`description`: string (required) | Create term |
 | `/api/term/all` | GET | User · terms.read | — | — | — | List terms |
 | `/api/term/all/active` | GET | User · terms.read | — | — | — | List active terms |
 | `/api/term/me/:id` | GET | User · terms.read | `id`: UUID (required) | — | — | Get term |
@@ -363,20 +357,19 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/client/create` | POST | User · clients.create | — | — | `branch_id`: UUID (optional)<br>`client_type`: individual / agent / corporate (optional)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`notes`: string (optional) | Create client |
+| `/api/client/create` | POST | User · clients.create | — | — | `client_type`: individual / agent / corporate (optional)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`notes`: string (optional) | Create client |
 | `/api/client/all` | GET | User · clients.read | — | — | — | List clients |
 | `/api/client/me/:id` | GET | User · clients.read | `id`: UUID (required) | — | — | Get client |
 | `/api/client/all/active` | GET | User · clients.read | — | — | — | List active clients |
 | `/api/client/all/search` | GET | User · clients.read | — | `search`: string (required) | — | Search clients |
 | `/api/client/all/:client_type` | GET | User · clients.read | `client_type`: individual / agent / corporate (required) | — | — | List clients by type |
-| `/api/client/update/:id` | PATCH | User · clients.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`client_type`: individual / agent / corporate (required)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (required)<br>`state`: string (required)<br>`country`: string (optional)<br>`notes`: string (optional) | Update client |
+| `/api/client/update/:id` | PATCH | User · clients.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`client_type`: individual / agent / corporate (required)<br>`name`: string (required)<br>`company_name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`gstin`: string (optional)<br>`address`: string (optional)<br>`city`: string (optional)<br>`state`: string (optional)<br>`country`: string (optional)<br>`notes`: string (optional) | Update client |
 | `/api/client/update/status/:id` | PATCH | User · clients.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update client status |
 
 **POST `/api/client/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "name": "Avery Example",
   "city": "Pune",
   "state": "Maharashtra",
@@ -404,36 +397,33 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/itinerary/create` | POST | User · itineraries.create | — | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Create itinerary |
+| `/api/itinerary/create` | POST | User · itineraries.create | — | — | `destination_ids`: UUID[] (required)<br>`policy_ids`: UUID[] (optional)<br>`term_ids`: UUID[] (optional)<br>`days`: object[] (optional)<br>`name`: string (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Create itinerary |
 | `/api/itinerary/all` | GET | User · itineraries.read | — | — | — | List itineraries |
 | `/api/itinerary/all/destination/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | List itineraries by destination |
 | `/api/itinerary/me/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | Get itinerary |
-| `/api/itinerary/update/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
+| `/api/itinerary/update/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `destination_ids`: UUID[] (required)<br>`policy_ids`: UUID[] (optional)<br>`term_ids`: UUID[] (optional)<br>`days`: object[] (optional)<br>`name`: string (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
 | `/api/itinerary/update/status/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update itinerary status |
 
 **POST `/api/itinerary/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "destination_ids": [
     "{{destination_id}}",
     "{{second_destination_id}}"
   ],
-  "hotel_ids": [
-    "{{hotel_id}}",
-    "{{second_hotel_id}}"
-  ],
-  "transport": "{{transport_id}}",
-  "policy": "{{policy_id}}",
-  "term": "{{term_id}}",
+  "policy_ids": ["{{policy_id}}"],
+  "term_ids": ["{{term_id}}"],
   "name": "Western Ghats",
-  "start_date": "2035-01-01",
-  "end_date": "2035-01-05",
-  "adults": 2,
-  "childs": 0,
   "base_price": 5000,
-  "currency": "inr"
+  "currency": "INR",
+  "inclusions": [
+    "Breakfast"
+  ],
+  "exclusions": [
+    "Flights"
+  ],
+  "notes": "Confirm the pickup point."
 }
 ```
 
@@ -441,25 +431,22 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "destination_ids": [
     "{{second_destination_id}}",
     "{{destination_id}}"
   ],
-  "hotel_ids": [
-    "{{second_hotel_id}}",
-    "{{hotel_id}}"
-  ],
-  "transport": "{{transport_id}}",
-  "policy": "{{policy_id}}",
-  "term": "{{term_id}}",
+  "policy_ids": ["{{policy_id}}"],
+  "term_ids": ["{{term_id}}"],
   "name": "Western Ghats Revised",
-  "start_date": "2035-01-01",
-  "end_date": "2035-01-05",
-  "adults": 2,
-  "childs": 0,
   "base_price": 5000,
-  "currency": "inr"
+  "currency": "INR",
+  "inclusions": [
+    "Breakfast"
+  ],
+  "exclusions": [
+    "Flights"
+  ],
+  "notes": "Confirm the pickup point."
 }
 ```
 
@@ -497,22 +484,24 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/quary/create` | POST | User · quaries.create | — | — | `branch_id`: UUID (required)<br>`client`: UUID (required)<br>`travel_month`: string (required)<br>`date_from`: YYYY-MM-DD (required)<br>`date_to`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`remark`: string (optional)<br>`itinerary_id`: UUID (optional)<br>`assigned_to`: UUID (optional)<br>`pickup_location`: string (optional)<br>`drop_location`: string (optional)<br>`destination_ids`: UUID[] (required)<br>`currency`: 3-letter string (optional) | Create an enquiry and queue acknowledgement |
+| `/api/quary/create` | POST | User · quaries.create | — | — | `client`: UUID (required)<br>`travel_month`: string (required)<br>`date_from`: YYYY-MM-DD (required)<br>`date_to`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`remark`: string (optional)<br>`itinerary_id`: UUID (optional)<br>`assigned_to`: UUID (optional)<br>`pickup_location`: string (optional)<br>`drop_location`: string (optional)<br>`destination_ids`: UUID[] (required)<br>`currency`: 3-letter string (optional) | Create an enquiry and queue acknowledgement |
+| `/api/quary/planner/:id` | GET | quaries.read or own query with quaries.create | Query ID | — | — | Query summary, booking statuses, itinerary days, matching itineraries, hotels and vehicles |
 | `/api/quary/all` | GET | User · quaries.read | — | — | — | List quaries |
 | `/api/quary/all/me` | GET | User · quaries.read | — | — | — | List enquiries assigned to the signed-in user |
 | `/api/quary/all/:client_id` | GET | User · quaries.read | `client_id`: UUID (required) | — | — | List client quaries |
 | `/api/quary/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get quary |
 | `/api/quary/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `travel_month`: string (required)<br>`date_from`: YYYY-MM-DD (required)<br>`date_to`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`remark`: string (optional)<br>`pickup_location`: string (optional)<br>`drop_location`: string (optional)<br>`destination_ids`: UUID[] (required) | Update quary |
 | `/api/quary/assign/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `assigned_to`: UUID or null (required) | Assign an employee or clear with null |
-| `/api/quary/assign/itinerary/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `itinerary_id`: UUID or null (required) | Link an itinerary or clear with null |
+| `/api/quary/assign/itinerary/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `itinerary_id`: UUID or null (required)<br>`hotel_ids`: ordered UUID array and `transport`: UUID or null (optional, submit together to replace this query’s selections) | Link an itinerary or clear with null |
 | `/api/quary/update/status/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `status`: pending / confirmed / ongoing / completed / cancelled (required) | Update quary status |
 | `/api/quary/update/price/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `sub_total`: integer (required without itinerary)<br>`discount`: integer (optional)<br>`tax_amount`: integer (optional)<br>`currency`: 3-letter string (optional) | Set pending quary pricing before payment |
+
+The creation drawer derives the travel month from the departure date. The saved query opens at `/queries/[id]`. Use the planner endpoint to reload its details. Each itinerary day accepts a unique nonnegative `day_number`, `title`, `description`, `starting_point`, `ending_point`, numeric `distance_km` and `travel_duration`. Include the day ID to edit it. Send `days` and `removed_day_ids` together to delete specific days. Omitted policy and term lists stay unchanged. Empty lists clear selections. Link the returned ID with `PATCH /api/quary/assign/itinerary/:id` while the query is pending. Hotel and vehicle selections do not reserve inventory.
 
 **POST `/api/quary/create`**
 
 ```json
 {
-  "branch_id": "{{branch_id}}",
   "client": "{{client_id}}",
   "travel_month": "January",
   "date_from": "2035-01-01",

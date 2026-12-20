@@ -1,3 +1,4 @@
+import { saveSelections } from "./selections.js";
 import pool from "../../config/db.js";
 import { randomUUID } from "node:crypto";
 import { queue_email_job } from "../../utils/email_jobs.js";
@@ -5,10 +6,10 @@ import {
   get_itinerary_pdf_snapshot,
   get_quary_email_snapshot,
 } from "../../utils/customer_email_data.js";
+import { generate_receipt_no } from "../../utils/random_number.js";
 
 export const create_quary = async (req, res) => {
   const {
-    branch_id,
     client,
     travel_month,
     date_from,
@@ -24,13 +25,12 @@ export const create_quary = async (req, res) => {
     currency,
   } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   let db;
 
   try {
     if (
-      !branch_id ||
       !client ||
       !travel_month ||
       !date_from ||
@@ -41,18 +41,6 @@ export const create_quary = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
-      });
-    }
-
-    if (
-      typeof branch_id !== "string" ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        branch_id,
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid branch ID.",
       });
     }
 
@@ -224,23 +212,6 @@ export const create_quary = async (req, res) => {
       });
     }
 
-    // Check branch
-    const branch = await db.query(
-      `SELECT id FROM branches
-       WHERE id = $1 AND organization_id = $2
-       FOR SHARE`,
-      [branch_id, organization_id],
-    );
-
-    if (!branch.rowCount) {
-      await db.query("ROLLBACK");
-
-      return res.status(400).json({
-        success: false,
-        message: "Invalid branch.",
-      });
-    }
-
     // Check client
     const client_details = await db.query(
       `SELECT id FROM active_clients
@@ -319,7 +290,7 @@ export const create_quary = async (req, res) => {
       });
     }
 
-    const quary_no = `QRY-${randomUUID().toUpperCase()}`;
+    const quary_no = await generate_receipt_no("quary");
 
     // Create quary
     const result = await db.query(
@@ -369,12 +340,12 @@ export const create_quary = async (req, res) => {
     const quary_id = result.rows[0].id;
 
     // Insert destinations
-    for (const destination_id of unique_destinations) {
+    for (const [index, destination_id] of unique_destinations.entries()) {
       await db.query(
         `INSERT INTO quary_destinations
-         (quary_id, destination_id)
-         VALUES ($1, $2)`,
-        [quary_id, destination_id],
+         (quary_id, destination_id, visit_order)
+         VALUES ($1, $2, $3)`,
+        [quary_id, destination_id, index + 1],
       );
     }
 
@@ -406,7 +377,7 @@ export const create_quary = async (req, res) => {
     if (db) {
       await db.query("ROLLBACK");
     }
-
+    console.log(error);
     return res
       .status(500)
       .json({ success: false, message: "Internal Server Error." });
@@ -436,7 +407,7 @@ export const list_quaries = async (req, res) => {
          (q.date_to - q.date_from + 1) AS total_days,
          (q.date_to - q.date_from) AS total_nights
        FROM quaries q
-       JOIN branches b ON b.id = q.branch_id
+       LEFT JOIN branches b ON b.id = q.branch_id
          AND b.organization_id = q.organization_id
        JOIN clients c ON c.id = q.client
          AND c.organization_id = q.organization_id
@@ -509,7 +480,7 @@ export const get_quary = async (req, res) => {
          (q.date_to - q.date_from + 1) AS total_days,
          (q.date_to - q.date_from) AS total_nights
        FROM active_quaries q
-       JOIN branches b ON b.id = q.branch_id
+       LEFT JOIN branches b ON b.id = q.branch_id
          AND b.organization_id = q.organization_id
        LEFT JOIN users u ON u.id = q.assigned_to
          AND u.organization_id = q.organization_id
@@ -533,7 +504,7 @@ export const get_quary = async (req, res) => {
     );
 
     const itinerary = await pool.query(
-      `SELECT * FROM itineraries
+      `SELECT id, name, (SELECT policies FROM itinerary_documents WHERE itinerary_id=$1) AS policies, (SELECT terms FROM itinerary_documents WHERE itinerary_id=$1) AS terms, notes, currency, base_price, cover_image_link, images_link, inclusions, exclusions FROM itineraries
        WHERE id = $1 AND organization_id = $2`,
       [quary.itinerary_id, organization_id],
     );
@@ -549,20 +520,9 @@ export const get_quary = async (req, res) => {
          ORDER BY relationship.visit_order`,
         [itinerary_data.id, organization_id],
       );
-      const itinerary_hotels = await pool.query(
-        `SELECT relationship.checkin_order, h.*
-         FROM itinerary_hotels relationship
-         JOIN hotels h ON h.id = relationship.hotel_id
-           AND h.organization_id = $2
-         WHERE relationship.itinerary_id = $1
-         ORDER BY relationship.checkin_order`,
-        [itinerary_data.id, organization_id],
-      );
-
       itinerary_data = {
         ...itinerary_data,
         destinations: itinerary_destinations.rows,
-        hotels: itinerary_hotels.rows,
       };
     }
 
@@ -906,12 +866,12 @@ export const update_quary = async (req, res) => {
     );
 
     // Insert new destination mappings
-    for (const destination_id of unique_destinations) {
+    for (const [index, destination_id] of unique_destinations.entries()) {
       await db.query(
         `INSERT INTO quary_destinations
-         (quary_id, destination_id)
-         VALUES ($1, $2)`,
-        [id, destination_id],
+         (quary_id, destination_id, visit_order)
+         VALUES ($1, $2, $3)`,
+        [id, destination_id, index + 1],
       );
     }
 
@@ -1053,7 +1013,7 @@ export const assign_quary_itinerary = async (req, res) => {
     await db.query("BEGIN");
 
     const quary = await db.query(
-      `SELECT id FROM active_quaries
+      `SELECT id,organization_id,branch_id,currency FROM active_quaries
        WHERE id = $1 AND organization_id = $2 AND status = 'pending'
        FOR UPDATE`,
       [id, organization_id],
@@ -1084,6 +1044,13 @@ export const assign_quary_itinerary = async (req, res) => {
           message: "Invalid or inactive itinerary.",
         });
       }
+    }
+
+    if (!(await saveSelections(db, quary.rows[0], req.body))) {
+      await db.query("ROLLBACK");
+      return res.status(400).json({
+        message: "Check the selected hotels and vehicle for this query.",
+      });
     }
 
     const result = await db.query(
@@ -1406,13 +1373,17 @@ export const update_quary_status = async (req, res) => {
       quary = result.rows[0];
 
       if (["confirmed", "completed", "cancelled"].includes(status)) {
-        const snapshot = await get_quary_email_snapshot(db, organization_id, id);
+        const snapshot = await get_quary_email_snapshot(
+          db,
+          organization_id,
+          id,
+        );
         if (snapshot.client.email) {
           await queue_email_job(db, {
             organization_id,
             quary_id: id,
             email_type: "quary_status",
-            idempotency_key: `quary_status:${id}:${status}:${randomUUID()}`,
+            idempotency_key: `quary_status:${id}:${status}:${Math.floor(1000000000 + Math.random() * 9000000000)}`,
             recipient: snapshot.client.email,
             payload: { snapshot },
           });
@@ -1449,12 +1420,24 @@ export const delete_quary = async (req, res) => {
       [id, req.user.organization_id, req.user.branch_id],
     );
     if (!result.rowCount) {
-      return res.status(404).json({ success: false, message: "Query not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Query not found." });
     }
-    return res.status(200).json({ success: true, message: "Query deleted successfully." });
+    return res
+      .status(200)
+      .json({ success: true, message: "Query deleted successfully." });
   } catch (error) {
-    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid query ID." });
-    if (error.code === "23503") return res.status(409).json({ success: false, message: "This query is still in use." });
-    return res.status(500).json({ success: false, message: "Could not delete this query." });
+    if (error.code === "22P02")
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid query ID." });
+    if (error.code === "23503")
+      return res
+        .status(409)
+        .json({ success: false, message: "This query is still in use." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not delete this query." });
   }
 };

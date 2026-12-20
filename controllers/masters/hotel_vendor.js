@@ -2,10 +2,10 @@ import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_hotel_vendor = async (req, res) => {
-  const { branch_id, name, email, phone, address, notes, destination_ids } =
+  const { name, email, phone, address, notes, destination_ids } =
     req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   let db;
   try {
@@ -368,24 +368,8 @@ export const update_hotel_vendor = async (req, res) => {
         });
       }
 
-      const slug = name
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, "-")
-        .replace(/^-+|-+$/g, "");
-
-      if (!slug) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid vendor slug.",
-        });
-      }
-
       values.push(name.trim());
       fields.push(`name = $${values.length}`);
-
-      values.push(slug);
-      fields.push(`slug = $${values.length}`);
     }
 
     if (email !== undefined) {
@@ -501,29 +485,29 @@ export const update_hotel_vendor = async (req, res) => {
       }
     }
 
-    // Check duplicate slug
-    if (name !== undefined) {
-      const slug = name
-        .trim()
-        .toLowerCase()
+    const vendor = existing.rows[0];
+    const nextBranch = branch_id === undefined ? vendor.branch_id : branch_id;
+    const nextName = name?.trim() ?? vendor.name;
+    if (nextName !== vendor.name || nextBranch !== vendor.branch_id) {
+      const slug = nextName.toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, "-")
         .replace(/^-+|-+$/g, "");
-
+      if (!slug) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "Invalid vendor name." });
+      }
       const duplicate = await client.query(
         `SELECT id FROM active_hotel_vendors
-         WHERE organization_id = $1
-         AND slug = $2 AND id != $3`,
-        [organization_id, slug, id],
+         WHERE organization_id=$1 AND slug=$2 AND id != $3
+           AND branch_id IS NOT DISTINCT FROM $4::uuid`,
+        [organization_id, slug, id, nextBranch],
       );
-
       if (duplicate.rowCount) {
         await client.query("ROLLBACK");
-
-        return res.status(409).json({
-          success: false,
-          message: "Hotel vendor already exists.",
-        });
+        return res.status(409).json({ success: false, message: "Hotel vendor already exists." });
       }
+      values.push(slug);
+      fields.push(`slug = $${values.length}`);
     }
 
     // Update destination assignments

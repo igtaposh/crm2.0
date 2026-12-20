@@ -3,7 +3,6 @@ import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_client = async (req, res) => {
   const {
-    branch_id,
     client_type,
     name,
     company_name,
@@ -17,13 +16,13 @@ export const create_client = async (req, res) => {
     notes,
   } = req.body;
 
-  const organization_id = req.user.organization_id;
+  const { organization_id, branch_id = null } = req.user;
 
   try {
-    if (!name || !city || !state) {
+    if (!name) {
       return res.status(400).json({
         success: false,
-        message: "Please provide all required fields.",
+        message: "Please provide a valid name.",
       });
     }
 
@@ -109,7 +108,7 @@ export const create_client = async (req, res) => {
       });
     }
 
-    if (typeof city !== "string" || !city.trim() || city.trim().length > 150) {
+    if (city != null && (typeof city !== "string" || city.trim().length > 150)) {
       return res.status(400).json({
         success: false,
         message: "Invalid city.",
@@ -117,9 +116,7 @@ export const create_client = async (req, res) => {
     }
 
     if (
-      typeof state !== "string" ||
-      !state.trim() ||
-      state.trim().length > 100
+      state != null && (typeof state !== "string" || state.trim().length > 100)
     ) {
       return res.status(400).json({
         success: false,
@@ -202,8 +199,8 @@ export const create_client = async (req, res) => {
         phone || null,
         gstin?.trim().toUpperCase() || null,
         address?.trim() || null,
-        city.trim(),
-        state.trim(),
+        city?.trim() || null,
+        state?.trim() || null,
         country?.trim().toLowerCase() || "india",
         notes || null,
         req.user.id,
@@ -428,9 +425,9 @@ export const search_clients = async (req, res) => {
 
 export const update_client = async (req, res) => {
   const { id } = req.params;
+  let { branch_id } = req.body;
 
   const {
-    branch_id,
     client_type,
     name,
     company_name,
@@ -458,7 +455,7 @@ export const update_client = async (req, res) => {
       });
     }
 
-    if (!name || !city || !state) {
+    if (!name) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
@@ -544,7 +541,7 @@ export const update_client = async (req, res) => {
       });
     }
 
-    if (typeof city !== "string" || !city.trim() || city.trim().length > 150) {
+    if (city != null && (typeof city !== "string" || city.trim().length > 150)) {
       return res.status(400).json({
         success: false,
         message: "Invalid city.",
@@ -552,9 +549,7 @@ export const update_client = async (req, res) => {
     }
 
     if (
-      typeof state !== "string" ||
-      !state.trim() ||
-      state.trim().length > 100
+      state != null && (typeof state !== "string" || state.trim().length > 100)
     ) {
       return res.status(400).json({
         success: false,
@@ -595,6 +590,8 @@ export const update_client = async (req, res) => {
         message: "Client not found.",
       });
     }
+
+    if (branch_id === undefined) branch_id = client.rows[0].branch_id;
 
     // Check branch
     if (branch_id) {
@@ -655,8 +652,8 @@ export const update_client = async (req, res) => {
         phone || null,
         gstin?.trim().toUpperCase() || null,
         address?.trim() || null,
-        city.trim(),
-        state.trim(),
+        city?.trim() || null,
+        state?.trim() || null,
         country?.trim().toLowerCase() || "india",
         notes || null,
         id,
@@ -747,12 +744,24 @@ export const delete_client = async (req, res) => {
       [id, req.user.organization_id, req.user.branch_id],
     );
     if (!result.rowCount) {
-      return res.status(404).json({ success: false, message: "Client not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Client not found." });
     }
-    return res.status(200).json({ success: true, message: "Client deleted successfully." });
+    return res
+      .status(200)
+      .json({ success: true, message: "Client deleted successfully." });
   } catch (error) {
-    if (error.code === "22P02") return res.status(400).json({ success: false, message: "Invalid client ID." });
-    if (error.code === "23503") return res.status(409).json({ success: false, message: "This client is still in use." });
-    return res.status(500).json({ success: false, message: "Could not delete this client." });
+    if (error.code === "22P02")
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid client ID." });
+    if (error.code === "23503")
+      return res
+        .status(409)
+        .json({ success: false, message: "This client is still in use." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not delete this client." });
   }
 };

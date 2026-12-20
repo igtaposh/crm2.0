@@ -6,6 +6,7 @@ import {
   get_payment_email_snapshot,
   get_quary_email_snapshot,
 } from "../../utils/customer_email_data.js";
+import { generate_receipt_no } from "../../utils/random_number.js";
 
 export const update_quary_payment = async (req, res) => {
   const { id } = req.params;
@@ -330,7 +331,7 @@ export const update_quary_payment = async (req, res) => {
     }
 
     // Generate payment number
-    const payment_no = `PAY-${randomUUID().toUpperCase()}`;
+    const payment_no = await generate_receipt_no('payment')
 
     // Create payment transaction
     const payment = await db.query(
@@ -640,7 +641,7 @@ export const list_payments = async (req, res) => {
        JOIN clients c ON c.id = q.client
          AND c.organization_id = p.organization_id
 
-       JOIN branches b ON b.id = p.branch_id
+       LEFT JOIN branches b ON b.id = p.branch_id
          AND b.organization_id = p.organization_id
 
        LEFT JOIN users u ON u.id = p.fulfield_by
