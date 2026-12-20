@@ -12,25 +12,25 @@ const router = express.Router();
 router.post(
   "/create",
   authenticate,
-  check_permission("quaries", "create"),
+  check_permission("itineraries", "create"),
   create_itinerary_day,
 );
 router.get(
   "/all/:id",
   authenticate,
-  check_permission("quaries", "read"),
+  check_permission("itineraries", "read"),
   list_itinerary_days,
 );
 router.get(
   "/me/:id",
   authenticate,
-  check_permission("quaries", "read"),
+  check_permission("itineraries", "read"),
   get_itinerary_day,
 );
 router.patch(
   "/update/:id",
   authenticate,
-  check_permission("quaries", "update"),
+  check_permission("itineraries", "update"),
   update_itinerary_day,
 );
 

@@ -7,7 +7,7 @@ const modules = new Map([
   ["hotels", "hotels"],
   ["destinations", "destinations"],
   ["transports", "transports"],
-  ["itineraries", "quaries"],
+  ["itineraries", "itineraries"],
 ]);
 
 export const authorize_upload = (req, res, next) => {

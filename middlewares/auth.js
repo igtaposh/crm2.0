@@ -48,8 +48,10 @@ export const authenticate = async (req, res, next) => {
     // Organization user authentication
     if (decoded.type === "organization_user") {
       const { rows } = await pool.query(
-        `SELECT u.id, u.name, u.email, u.organization_id, u.branch_id, u.status
+        `SELECT u.id, u.name, u.email, u.organization_id, u.branch_id, u.status,
+                r.id AS role_id, r.name AS role, r.organization_id IS NULL AS shared_role
          FROM users u
+         JOIN user_roles r ON r.id = u.role_id AND (r.organization_id IS NULL OR r.organization_id = u.organization_id)
          JOIN organizations o ON o.id = u.organization_id
          LEFT JOIN branches b ON b.id = u.branch_id AND b.organization_id = u.organization_id
          WHERE u.id = $1 AND u.session_version = $2 AND u.email_verified
@@ -64,8 +66,14 @@ export const authenticate = async (req, res, next) => {
         });
       }
 
+      const permissions = await pool.query(
+        `SELECT p.id, p.module, p.action FROM role_permissions rp
+         JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = $1`,
+        [rows[0].role_id],
+      );
       req.user = {
         ...rows[0],
+        permissions: permissions.rows,
         type: "organization_user",
       };
 
@@ -103,34 +111,16 @@ export const super_admin_only = (req, res, next) => {
   return next();
 };
 
-export const check_permission = (module, action) => {
-  return async (req, res, next) => {
-    if (req.user?.type !== "organization_user") {
-      return res.status(403).json({
-        success: false,
-        message: "Organization user access required.",
-      });
-    }
-
-    try {
-      const permission = await pool.query(
-        `SELECT id FROM permissions WHERE module = $1 AND action = $2 `,
-        [module, action],
-      );
-      const { rows } = await pool.query(
-        `SELECT user_id FROM user_permissions WHERE permission_id = $1`,
-        [permission.rows[0].id],
-      );
-      if (rows.length === 0) {
-        return res.status(403).json({
-          success: false,
-          message: "Permission denied.",
-        });
-      }
-
-      return next();
-    } catch (error) {
-      return next(error);
-    }
+export function check_permission(module, ...actions) {
+  return (req, res, next) => {
+    const allowed = req.user?.permissions?.some(
+      (permission) =>
+        permission.module === module && actions.includes(permission.action),
+    );
+    if (!allowed)
+      return res
+        .status(403)
+        .json({ success: false, message: "Permission denied." });
+    return next();
   };
-};
+}

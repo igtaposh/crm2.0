@@ -1,3 +1,4 @@
+import { canAssign } from "./roles.js";
 import bcrypt from "bcryptjs";
 import pool from "../../config/db.js";
 import jwt from "jsonwebtoken";
@@ -30,7 +31,7 @@ export const user_login = async (req, res) => {
       u.email,
       u.password_hash,
       u.status,
-      u.role,
+      u.role_id,
       u.email_verified, u.session_version,
       o.status AS organization_status,
       b.status AS branch_status
@@ -629,7 +630,7 @@ export const list_user_profile = async (req, res) => {
   const id = req.user.id;
   try {
     const user = await pool.query(
-      `SELECT id, name, email, phone, branch_id, role, designation, status, last_login_at
+      `SELECT id, name, email, phone, branch_id, role_id, designation, status, last_login_at
        FROM users WHERE id = $1 AND status = 'active'`,
       [id],
     );
@@ -644,14 +645,8 @@ export const list_user_profile = async (req, res) => {
       success: true,
       data: {
         ...user.rows[0],
-        permissions: (
-          await pool.query(
-            `SELECT DISTINCT p.id, p.module, p.action
-           FROM permissions p JOIN user_permissions up ON up.permission_id = p.id
-           WHERE up.user_id = $1`,
-            [id],
-          )
-        ).rows,
+        role: req.user.role,
+        permissions: req.user.permissions,
       },
     });
   } catch (error) {
@@ -661,16 +656,6 @@ export const list_user_profile = async (req, res) => {
   }
 };
 
-// Employee creation accepts permission IDs from the current organization.
-export const list_permissions = async (req, res) => {
-  const { rows } = await pool.query(
-    "SELECT id, module, action FROM permissions ORDER BY module, action",
-  );
-  return res.json({ success: true, data: rows });
-};
-
-// permission required
-
 export const create_user = async (req, res) => {
   const {
     branch_id,
@@ -678,9 +663,8 @@ export const create_user = async (req, res) => {
     email,
     phone,
     password_hash,
-    role,
+    role_id,
     designation,
-    permissions,
   } = req.body;
   const organization_id = req.user.organization_id;
 
@@ -692,9 +676,7 @@ export const create_user = async (req, res) => {
       name.length > 150 ||
       !email ||
       !password_hash ||
-      !role ||
-      !Array.isArray(permissions) ||
-      !permissions.length
+      !role_id
     ) {
       return res.status(400).json({
         success: false,
@@ -755,30 +737,8 @@ export const create_user = async (req, res) => {
           "Password must contain at least 8 characters, one uppercase letter, one number and one special character.",
       });
     }
-    if (
-      !["admin", "user", "sales", "service", "accounts", "etc"].includes(role)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Role must be between admin, user, sales, service, accounts, etc.",
-      });
-    }
-    if (
-      !Array.isArray(permissions) ||
-      !permissions.length ||
-      !permissions.every(
-        (id) =>
-          typeof id === "string" &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-            id,
-          ),
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid permission IDs.",
-      });
+    if (!(await canAssign(req.user, role_id))) {
+      return res.status(400).json({message:"Please select an available role."});
     }
     const email_address = email.toLowerCase();
     const hashed_password = await bcrypt.hash(
@@ -812,17 +772,6 @@ export const create_user = async (req, res) => {
         .json({ success: false, message: "Invalid organization or branch." });
     }
 
-    const permission = await pool.query(
-      `SELECT id FROM permissions WHERE id = ANY($1::UUID[])`,
-      [ permissions],
-    );
-
-    if (permission.rowCount !== permissions.length) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid permission." });
-    }
-
     const slug = await generateUniqueSlug({
       name,
       table: "users",
@@ -833,9 +782,9 @@ export const create_user = async (req, res) => {
     await db.query("BEGIN");
     const result = await db.query(
       `INSERT INTO users
-           (organization_id, branch_id, name, email, phone, password_hash, role, designation, slug)
+           (organization_id, branch_id, name, email, phone, password_hash, role_id, designation, slug)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, organization_id, branch_id, name, email, phone, role, designation`,
+         RETURNING id, organization_id, branch_id, name, email, phone, role_id, designation`,
       [
         organization_id,
         branch_id || null,
@@ -843,19 +792,12 @@ export const create_user = async (req, res) => {
         email_address,
         phone || null,
         hashed_password,
-        role,
+        role_id,
         designation || null,
         slug,
       ],
     );
     const user = result.rows[0];
-
-    for (const permission of permissions) {
-      await db.query(
-        `INSERT INTO user_permissions (user_id, permission_id) VALUES ($1, $2) RETURNING *`,
-        [user.id, permission],
-      );
-    }
 
     await db.query("COMMIT");
     try {
@@ -884,9 +826,10 @@ export const list_users = async (req, res) => {
     const { organization_id } = req.user;
 
     const users = await pool.query(
-      `SELECT id, name, email, status, designation, last_login_at, branch_id
-       FROM users
-       WHERE organization_id = $1`,
+      `SELECT u.id, u.name, u.email, u.status, u.designation, u.last_login_at, u.branch_id,
+              u.role_id, r.name AS role
+       FROM users u JOIN user_roles r ON r.id = u.role_id
+       WHERE u.organization_id = $1`,
       [organization_id],
     );
 

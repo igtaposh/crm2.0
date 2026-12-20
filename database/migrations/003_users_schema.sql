@@ -9,7 +9,6 @@ CREATE TABLE IF NOT EXISTS users (
     phone VARCHAR(30) CHECK (phone IS NULL OR phone ~ '^[6-9]\d{9}$'),
     password_hash TEXT NOT NULL,
     designation VARCHAR(100),
-    role VARCHAR(150) NOT NULL DEFAULT 'other' CHECK (role IN ('admin','user','sales','service','accounts','etc','other')),
     status VARCHAR(150) NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive', 'suspended')),
     email_verified BOOLEAN DEFAULT false,
     last_login_at TIMESTAMPTZ,
@@ -31,15 +30,23 @@ CREATE TABLE IF NOT EXISTS user_otps (
 CREATE TABLE IF NOT EXISTS permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     module VARCHAR(100) NOT NULL
-        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization', 'branches', 'invoices', 'permissions')),
+        CHECK (module IN('hotels', 'clients', 'destinations','quaries','transports', 'policies','terms', 'payments', 'users', 'organization', 'branches', 'invoices', 'roles', 'vendors', 'operators', 'itineraries', 'bookings')),
     action VARCHAR(50) NOT NULL
         CHECK (action IN('create','read','update','delete')),
     description TEXT
 );
 
-CREATE TABLE IF NOT EXISTS user_permissions (
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE
+
+CREATE TABLE IF NOT EXISTS user_roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS role_permissions (
+    role_id UUID NOT NULL REFERENCES user_roles(id) ON DELETE CASCADE,
+    permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+
+    PRIMARY KEY (role_id, permission_id)
 );
 
 

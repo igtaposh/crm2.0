@@ -17,15 +17,15 @@ router.post("/respond/:token", supplier_response);
 router.use(authenticate, check_permission("quaries", "read"));
 router.get("/:id", list_bookings);
 router.get("/:id/file/:message_id", manual_document);
-router.post("/:id", check_permission("quaries", "update"), create_booking);
+router.post("/:id", check_permission("bookings", "create"), create_booking);
 router.post(
   "/:id/renew/:booking_id",
-  check_permission("quaries", "update"),
+  check_permission("bookings", "create"),
   renew_request,
 );
 router.post(
   "/:id/retry/:message_id",
-  check_permission("quaries", "update"),
+  check_permission("bookings", "create"),
   resend_message,
 );
 export default router;

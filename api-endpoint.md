@@ -19,7 +19,7 @@ The routes below use the default origin `http://127.0.0.1:3000`. Set `PORT` to c
 
 Set the four backend Cloudinary variables in `.env.example` in the server environment. Use a **signed** upload preset that permits JPEG, PNG and WebP up to 5 MiB, with no folder or public ID override. Disable the former unsigned CRM preset in Cloudinary. The server needs permission to read upload presets and resources and to destroy images. The browser needs only the existing CRM API base URL.
 
-1. POST JSON to `/api/images/signature` with `purpose` set to `destinations`, `hotels`, `transports` or `itineraries`. Include the target UUID as `record_id` for edits only. The route checks the corresponding create or update permission (itineraries use `quaries`). The limit is 40 requests per user per 10 minutes.
+1. POST JSON to `/api/images/signature` with `purpose` set to `destinations`, `hotels`, `transports` or `itineraries`. Include the target UUID as `record_id` for edits only. The route checks the corresponding create or update permission. The limit is 40 requests per user per 10 minutes.
 2. Take `cloud_name` from the response data. POST all remaining data fields and the file as multipart form data directly to `https://api.cloudinary.com/v1_1/{cloud_name}/image/upload`.
 3. Use each returned `secure_url` in `cover_image_link` or the ordered `images_link` array. For each new URL include one entry in `image_uploads` containing Cloudinary's response `public_id`, numeric `version` and response `signature`. Submit within one hour. The example URLs below stand for verified assets. New URLs require proofs, with up to 21 new images per save.
 4. Omit unchanged fields. Send an empty gallery array to clear it or a null itinerary cover to remove it. Existing URLs can be retained without proofs. The server queues unreferenced replacements and abandoned uploads for cleanup.
@@ -28,7 +28,7 @@ Set the four backend Cloudinary variables in `.env.example` in the server enviro
 
 Import both files from `postman/` and select **CRM 2.0 — Local Development**. Use a disposable database and a mail sink. The collection changes account credentials, records payments and deactivates test records. Start with fresh fixtures for each full run.
 
-Set `base_url`, `admin_email`, `admin_password`, `user_email`, `user_password`, `new_password` and `permission_id` locally. Use a verified organization user with the permissions below and a clients.read permission ID in that organization. The separate organization created by the super admin is used for administration tests. There is no permission provisioning API.
+Set `base_url`, `admin_email`, `admin_password`, `user_email`, `user_password`, `new_password` and `role_id` locally. Use a verified organization user with the permissions below and an assignable role ID. The separate organization created by the super admin is used for administration tests. There is no permission provisioning API.
 
 Run folders in order. Login scripts capture the cookies for bearer authentication. In a manual run, pause after each code request and fill `employee_otp`, `user_otp` and `admin_otp` from the test mailbox before verification. The local test harness supplied these in memory. Keep credentials out of shared exports. Examples use Postman variables.
 
@@ -86,9 +86,15 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 | `/api/user/otp/sent` | POST | Public | — | — | `email`: email string (required)<br>`type`: verify / reset (required) | Send a verification or reset code |
 | `/api/user/otp/verify` | PATCH | Public | — | — | `otp`: six-digit string (required)<br>`email`: email string (required)<br>`type`: verify / reset (required) | Verify a code and return a reset token for reset only |
 | `/api/user/reset/password` | PATCH | Public | — | — | `reset_token`: string (required)<br>`password`: string (required) | Reset user password |
-| `/api/user/permissions` | GET | User · users.create | — | — | — | Organization permission IDs, modules and actions for employee creation |
+| `/api/user/role-options` | GET | users.create or users.update | — | — | — | Assignable roles |
+| `/api/user/permissions` | GET | roles.read, roles.create or roles.update | — | — | — | Fixed permission catalog |
+| `/api/user/roles` | GET | roles.read | — | — | — | Shared and organization roles |
+| `/api/user/roles` | POST | roles.create | — | — | `name`, `permissions` (UUID array) | Create custom role |
+| `/api/user/roles/:id` | PATCH | roles.update | role ID | — | `name`, `permissions` (UUID array) | Replace custom role grants |
+| `/api/user/roles/:id` | DELETE | roles.delete | role ID | — | — | Delete unused custom role |
+| `/api/user/role/:id` | PATCH | users.update | user ID | — | `role_id` | Reassign another user |
 | `/api/user/me` | GET | User | — | — | — | Get the signed-in user |
-| `/api/user/create` | POST | User · users.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`password_hash`: string (required)<br>`role`: admin / user / sales / service / accounts / etc (required)<br>`designation`: string (optional)<br>`permissions`: UUID[] (required) | Create an employee and assign organization permissions |
+| `/api/user/create` | POST | User · users.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (required)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`password_hash`: string (required)<br>`role_id`: UUID (required)<br>`designation`: string (optional) | Create an employee with one role |
 | `/api/user/all` | GET | User · users.read | — | — | — | List users |
 | `/api/user/update/status/:id` | POST | User · users.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Change the employee identified by user ID |
 
@@ -100,10 +106,7 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
   "name": "Sam Example",
   "email": "sam@example.invalid",
   "password_hash": "{{user_password}}",
-  "role": "sales",
-  "permissions": [
-    "{{permission_id}}"
-  ]
+  "role_id": "{{role_id}}"
 }
 ```
 
@@ -200,11 +203,11 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/hotel-vendor/create` | POST | User · hotels.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
-| `/api/hotel-vendor/all` | GET | User · hotels.read | — | `branch_id`: UUID (optional)<br>`destination_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
-| `/api/hotel-vendor/me/:id` | GET | User · hotels.read | `id`: UUID (required) | — | — | Get hotel vendor |
-| `/api/hotel-vendor/update/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (optional) | Update hotel vendor with at least one field |
-| `/api/hotel-vendor/update/status/:id` | PATCH | User · hotels.update | `id`: UUID (required) | — | `status`: active / inactive (required)<br>`notes`: string (optional) | Update hotel vendor status |
+| `/api/hotel-vendor/create` | POST | User · vendors.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
+| `/api/hotel-vendor/all` | GET | User · vendors.read | — | `branch_id`: UUID (optional)<br>`destination_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
+| `/api/hotel-vendor/me/:id` | GET | User · vendors.read | `id`: UUID (required) | — | — | Get hotel vendor |
+| `/api/hotel-vendor/update/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (optional) | Update hotel vendor with at least one field |
+| `/api/hotel-vendor/update/status/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `status`: active / inactive (required)<br>`notes`: string (optional) | Update hotel vendor status |
 
 **POST `/api/hotel-vendor/create`**
 
@@ -284,11 +287,11 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/transport-operator/create` | POST | User · transports.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Create transport operator |
-| `/api/transport-operator/all` | GET | User · transports.read | — | — | — | List transport operators |
-| `/api/transport-operator/me/:id` | GET | User · transports.read | `id`: UUID (required) | — | — | Get transport operator |
-| `/api/transport-operator/update/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Update transport operator |
-| `/api/transport-operator/update/status/:id` | PATCH | User · transports.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update transport operator status |
+| `/api/transport-operator/create` | POST | User · operators.create | — | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Create transport operator |
+| `/api/transport-operator/all` | GET | User · operators.read | — | — | — | List transport operators |
+| `/api/transport-operator/me/:id` | GET | User · operators.read | `id`: UUID (required) | — | — | Get transport operator |
+| `/api/transport-operator/update/:id` | PATCH | User · operators.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (required)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`description`: string (optional) | Update transport operator |
+| `/api/transport-operator/update/status/:id` | PATCH | User · operators.update | `id`: UUID (required) | — | `status`: active / inactive (required) | Update transport operator status |
 
 ## Transports
 
@@ -401,12 +404,12 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/itinerary/create` | POST | User · quaries.create | — | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Create itinerary |
-| `/api/itinerary/all` | GET | User · quaries.read | — | — | — | List itineraries |
-| `/api/itinerary/all/destination/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | List itineraries by destination |
-| `/api/itinerary/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get itinerary |
-| `/api/itinerary/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
-| `/api/itinerary/update/status/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update itinerary status |
+| `/api/itinerary/create` | POST | User · itineraries.create | — | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (optional)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Create itinerary |
+| `/api/itinerary/all` | GET | User · itineraries.read | — | — | — | List itineraries |
+| `/api/itinerary/all/destination/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | List itineraries by destination |
+| `/api/itinerary/me/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | Get itinerary |
+| `/api/itinerary/update/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `branch_id`: UUID (required)<br>`destination_ids`: UUID[] (required)<br>`hotel_ids`: UUID[] (required)<br>`transport`: UUID (optional)<br>`policy`: UUID (optional)<br>`term`: UUID (optional)<br>`name`: string (required)<br>`start_date`: YYYY-MM-DD (required)<br>`end_date`: YYYY-MM-DD (required)<br>`adults`: integer (required)<br>`childs`: integer (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
+| `/api/itinerary/update/status/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update itinerary status |
 
 **POST `/api/itinerary/create`**
 
@@ -464,10 +467,10 @@ Run folders in order. Login scripts capture the cookies for bearer authenticatio
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/day/create` | POST | User · quaries.create | — | — | `itinerary_id`: UUID (required)<br>`day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Create itinerary day |
-| `/api/day/all/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | List days by itinerary ID in day order |
-| `/api/day/me/:id` | GET | User · quaries.read | `id`: UUID (required) | — | — | Get itinerary day |
-| `/api/day/update/:id` | PATCH | User · quaries.update | `id`: UUID (required) | — | `day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Update itinerary day |
+| `/api/day/create` | POST | User · itineraries.create | — | — | `itinerary_id`: UUID (required)<br>`day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Create itinerary day |
+| `/api/day/all/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | List days by itinerary ID in day order |
+| `/api/day/me/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | Get itinerary day |
+| `/api/day/update/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `day_number`: integer (required)<br>`title`: string (optional)<br>`description`: string (optional)<br>`starting_point`: string (optional)<br>`ending_point`: string (optional)<br>`distance_km`: number (optional)<br>`travel_duration`: string (optional) | Update itinerary day |
 
 **POST `/api/day/create`**
 

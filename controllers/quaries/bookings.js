@@ -259,29 +259,13 @@ async function context(db, req, lock = false) {
 // ==========================================
 
 async function message_access(user) {
-  const { rows: permissions } = await pool.query(
-    `SELECT permissions.module, permissions.action
-
-     FROM user_permissions
-
-     JOIN permissions
-       ON permissions.id = user_permissions.permission_id
-
-     WHERE user_permissions.user_id = $1
-       AND permissions.module IN (
-         'quaries',
-         'payments',
-         'invoices'
-       )`,
-    [user.id],
-  );
-
+  const permissions = user.permissions;
   let update = false;
   let payments = false;
   let invoices = false;
 
   for (const permission of permissions) {
-    if (permission.module === "quaries" && permission.action === "update") {
+    if (permission.module === "bookings" && permission.action === "create") {
       update = true;
     }
 

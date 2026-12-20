@@ -1,3 +1,4 @@
+import { queryOptions } from "../../controllers/form_options.js";
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
@@ -15,6 +16,12 @@ import {
 } from "../../controllers/quaries/quary.js";
 
 const router = express.Router();
+router.get(
+  "/form-options",
+  authenticate,
+  check_permission("quaries", "create", "update"),
+  queryOptions,
+);
 
 router.post(
   "/create",

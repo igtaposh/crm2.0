@@ -14,40 +14,40 @@ const router = express.Router();
 router.post(
   "/create",
   authenticate,
-  check_permission("hotels", "create"),
+  check_permission("vendors", "create"),
   create_hotel_vendor,
 );
 
 router.get(
   "/all",
   authenticate,
-  check_permission("hotels", "read"),
+  check_permission("vendors", "read"),
   list_hotel_vendors,
 );
 
 router.get(
   "/me/:id",
   authenticate,
-  check_permission("hotels", "read"),
+  check_permission("vendors", "read"),
   get_hotel_vendor,
 );
 router.patch(
   "/update/:id",
   authenticate,
-  check_permission("hotels", "update"),
+  check_permission("vendors", "update"),
   update_hotel_vendor,
 );
 router.patch(
   "/update/status/:id",
   authenticate,
-  check_permission("hotels", "update"),
+  check_permission("vendors", "update"),
   update_hotel_vendor_status,
 );
 
 router.delete(
   "/delete/:id",
   authenticate,
-  check_permission("hotels", "delete"),
+  check_permission("vendors", "delete"),
   delete_hotel_vendor,
 );
 

@@ -99,9 +99,9 @@ export const create_admin_user = async (req, res) => {
     await db.query("BEGIN");
     const result = await db.query(
       `INSERT INTO users
-           (organization_id, name, email, phone, password_hash, role, designation, slug)
-         VALUES ($1, $2, $3, $4, $5, 'admin', $6, $7)
-         RETURNING id, organization_id, name, email, phone, role, designation`,
+           (organization_id, name, email, phone, password_hash, role_id, designation, slug)
+         VALUES ($1, $2, $3, $4, $5, (SELECT id FROM user_roles WHERE lower(name) = 'admin' AND organization_id IS NULL), $6, $7)
+         RETURNING id, organization_id, name, email, phone, role_id, designation`,
       [
         organization_id,
         name,
@@ -113,29 +113,6 @@ export const create_admin_user = async (req, res) => {
       ],
     );
     const user = result.rows[0];
-
-    const actions = ["create", "read", "update", "delete"];
-
-    const modules = ["users", "branches", "organization", "permissions"];
-
-    for (const module of modules) {
-      for (const action of actions) {
-        const { rowCount } = await db.query(
-          `SELECT id FROM permissions WHERE module = $1 AND action = $2`,
-          [module, action],
-        );
-        if (rowCount == 0) {
-          const { rows } = await db.query(
-            `INSERT INTO permissions ( module, action) VALUES ($1, $2) RETURNING id `,
-            [module, action],
-          );
-          await db.query(
-            `INSERT INTO user_permissions (user_id, permission_id) VALUES ($1, $2) `,
-            [user.id, rows[0].id],
-          );
-        }
-      }
-    }
 
     await db.query("COMMIT");
     return res.status(201).json({

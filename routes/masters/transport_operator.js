@@ -14,40 +14,40 @@ const router = express.Router();
 router.post(
   "/create",
   authenticate,
-  check_permission("transports", "create"),
+  check_permission("operators", "create"),
   create_transport_operator,
 );
 
 router.get(
   "/all",
   authenticate,
-  check_permission("transports", "read"),
+  check_permission("operators", "read"),
   list_transport_operators,
 );
 
 router.get(
   "/me/:id",
   authenticate,
-  check_permission("transports", "read"),
+  check_permission("operators", "read"),
   get_transport_operator,
 );
 router.patch(
   "/update/:id",
   authenticate,
-  check_permission("transports", "update"),
+  check_permission("operators", "update"),
   update_transport_operator,
 );
 router.patch(
   "/update/status/:id",
   authenticate,
-  check_permission("transports", "update"),
+  check_permission("operators", "update"),
   update_transport_operator_status,
 );
 
 router.delete(
   "/delete/:id",
   authenticate,
-  check_permission("transports", "delete"),
+  check_permission("operators", "delete"),
   delete_transport_operator,
 );
 

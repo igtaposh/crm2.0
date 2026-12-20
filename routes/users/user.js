@@ -1,10 +1,17 @@
+import {
+  listRoles,
+  listPermissions,
+  saveRole,
+  deleteRole,
+  roleOptions,
+  changeRole,
+} from "../../controllers/users/roles.js";
 import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
   delete_user,
   create_user,
   list_user_profile,
-  list_permissions,
   list_users,
   reset_user_password,
   sent_email_verification_otp,
@@ -37,10 +44,46 @@ router.patch("/otp/verify", verify_otp_limiter(), verify_user_email);
 
 router.patch("/reset/password", reset_user_password);
 router.get(
+  "/roles",
+  authenticate,
+  check_permission("roles", "read"),
+  listRoles,
+);
+router.get(
+  "/role-options",
+  authenticate,
+  check_permission("users", "create", "update"),
+  roleOptions,
+);
+router.get(
   "/permissions",
   authenticate,
-  check_permission("permissions", "read"),
-  list_permissions,
+  check_permission("roles", "read", "create", "update"),
+  listPermissions,
+);
+router.post(
+  "/roles",
+  authenticate,
+  check_permission("roles", "create"),
+  saveRole,
+);
+router.patch(
+  "/roles/:id",
+  authenticate,
+  check_permission("roles", "update"),
+  saveRole,
+);
+router.delete(
+  "/roles/:id",
+  authenticate,
+  check_permission("roles", "delete"),
+  deleteRole,
+);
+router.patch(
+  "/role/:id",
+  authenticate,
+  check_permission("users", "update"),
+  changeRole,
 );
 router.get("/me", authenticate, list_user_profile);
 
