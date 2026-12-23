@@ -97,6 +97,35 @@ export function update_itinerary(req, res) {
   return saveItinerary(req, res, req.params.id);
 }
 
+export async function update_itinerary_price(req, res) {
+  const { id } = req.params;
+  const { base_price } = req.body;
+  const { organization_id } = req.user;
+
+  if (!validId(id))
+    return res.status(400).json({ message: "Invalid itinerary." });
+  if (
+    !Number.isInteger(base_price) ||
+    base_price < 0 ||
+    base_price > 2147483647
+  )
+    return res.status(400).json({
+      message: "Enter a non-negative whole itinerary price.",
+    });
+
+  const result = await pool.query(
+    `UPDATE active_itineraries
+     SET base_price=$1, updated_at=now()
+     WHERE id=$2 AND organization_id=$3
+     RETURNING id, base_price, currency`,
+    [base_price, id, organization_id],
+  );
+  if (!result.rowCount)
+    return res.status(404).json({ message: "Itinerary not found." });
+
+  return res.json({ success: true, data: result.rows[0] });
+}
+
 async function saveItinerary(req, res, id) {
   const { organization_id } = req.user;
   const {

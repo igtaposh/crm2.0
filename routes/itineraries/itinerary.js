@@ -8,6 +8,7 @@ import {
   list_itineraries,
   list_itineraries_by_destination,
   update_itinerary,
+  update_itinerary_price,
   update_itinerary_status,
 } from "../../controllers/itineraries/itinerary.js";
 
@@ -48,6 +49,12 @@ router.patch(
   authenticate,
   check_permission("itineraries", "update"),
   update_itinerary,
+);
+router.patch(
+  "/update/price/:id",
+  authenticate,
+  check_permission("itineraries", "update"),
+  update_itinerary_price,
 );
 router.patch(
   "/update/status/:id",

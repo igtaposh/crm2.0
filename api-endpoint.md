@@ -402,6 +402,7 @@ For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles
 | `/api/itinerary/all/destination/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | List itineraries by destination |
 | `/api/itinerary/me/:id` | GET | User · itineraries.read | `id`: UUID (required) | — | — | Get itinerary |
 | `/api/itinerary/update/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `destination_ids`: UUID[] (required)<br>`policy_ids`: UUID[] (optional)<br>`term_ids`: UUID[] (optional)<br>`days`: object[] (optional)<br>`name`: string (required)<br>`cover_image_link`: URL (optional)<br>`images_link`: URL[] (optional)<br>`notes`: string (optional)<br>`base_price`: integer (required)<br>`currency`: 3-letter string (optional)<br>`inclusions`: string[] (optional)<br>`exclusions`: string[] (optional) | Update itinerary |
+| `/api/itinerary/update/price/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `base_price`: non-negative integer (required) | Update itinerary base price |
 | `/api/itinerary/update/status/:id` | PATCH | User · itineraries.update | `id`: UUID (required) | — | `status`: active / inactive / suspended (required) | Update itinerary status |
 
 **POST `/api/itinerary/create`**
@@ -556,6 +557,7 @@ The creation drawer derives the travel month from the departure date. The saved 
 |---|---|---|---|---|---|---|
 | `/api/invoice/all` | GET | User · invoices.read | — | — | — | List invoices |
 | `/api/invoice/me/:id` | GET | User · invoices.read | `id`: UUID (required) | — | — | Get the invoice and linked records |
+| `/api/invoice/download/:id` | GET | User · invoices.read | `id`: UUID (required) | — | — | Download the invoice PDF |
 | `/api/invoice/payment/:payment_no` | GET | User · invoices.read | `payment_no`: string (required) | — | — | Find an invoice by payment number |
 | `/api/invoice/quary/:quary_id` | GET | User · invoices.read | `quary_id`: UUID (required) | — | — | Get quary invoices |
 | `/api/invoice/client/:client_id` | GET | User · invoices.read | `client_id`: UUID (required) | — | — | Get client invoices |

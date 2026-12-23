@@ -402,6 +402,9 @@ export const list_quaries = async (req, res) => {
          c.email AS client_email,
          c.client_type,
          COALESCE(u.name, q.deleted_user_name || ' (No longer available)') AS assigned_user_name,
+         COALESCE(created_user.name, q.creator_name) AS creator_user_name,
+         created_user.phone AS creator_user_phone,
+         created_user.designation AS creator_user_designation,
          i.name AS itinerary_name, i.deleted_at AS itinerary_name_deleted_at,
          (q.adults::bigint + q.childs) AS total_passengers,
          (q.date_to - q.date_from + 1) AS total_days,
@@ -413,6 +416,8 @@ export const list_quaries = async (req, res) => {
          AND c.organization_id = q.organization_id
        LEFT JOIN users u ON u.id = q.assigned_to
          AND u.organization_id = q.organization_id
+       LEFT JOIN users created_user ON created_user.id = q.creator_id
+         AND created_user.organization_id = q.organization_id
        LEFT JOIN itineraries i ON i.id = q.itinerary_id
          AND i.organization_id = q.organization_id
        WHERE q.organization_id = $1
@@ -476,6 +481,9 @@ export const get_quary = async (req, res) => {
          q.*,
          b.branch_name,
          COALESCE(u.name, q.deleted_user_name || ' (No longer available)') AS assigned_user_name,
+         COALESCE(created_user.name, q.creator_name) AS creator_user_name,
+         created_user.phone AS creator_user_phone,
+         created_user.designation AS creator_user_designation,
          (q.adults::bigint + q.childs) AS total_passengers,
          (q.date_to - q.date_from + 1) AS total_days,
          (q.date_to - q.date_from) AS total_nights
@@ -484,6 +492,8 @@ export const get_quary = async (req, res) => {
          AND b.organization_id = q.organization_id
        LEFT JOIN users u ON u.id = q.assigned_to
          AND u.organization_id = q.organization_id
+       LEFT JOIN users created_user ON created_user.id = q.creator_id
+         AND created_user.organization_id = q.organization_id
        WHERE q.id = $1 AND q.organization_id = $2`,
       [id, organization_id],
     );

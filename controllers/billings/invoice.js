@@ -1,4 +1,5 @@
 import pool from "../../config/db.js";
+import { generate_invoice_pdf } from "../../utils/generate_invoice_pdf.js";
 
 export const list_invoices = async (req, res) => {
   const organization_id = req.user.organization_id;
@@ -137,6 +138,97 @@ export const get_invoice = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Internal Server Error.",
+    });
+  }
+};
+
+export const download_invoice_pdf = async (req, res) => {
+  const { id } = req.params;
+  const organization_id = req.user.organization_id;
+
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      id,
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid invoice ID.",
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT * FROM invoices WHERE id = $1 AND organization_id = $2`,
+      [id, organization_id],
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: "Invoice not found.",
+      });
+    }
+
+    const invoice = result.rows[0];
+    const [client, quary, branch, organization, user, payment] =
+      await Promise.all([
+        pool.query(
+          "SELECT * FROM clients WHERE id=$1 AND organization_id=$2",
+          [invoice.client, organization_id],
+        ),
+        pool.query(
+          `SELECT q.*, itinerary.name AS itinerary_name
+           FROM quaries q
+           LEFT JOIN itineraries itinerary ON itinerary.id=q.itinerary_id
+             AND itinerary.organization_id=q.organization_id
+           WHERE q.id=$1 AND q.organization_id=$2`,
+          [invoice.quary_id, organization_id],
+        ),
+        pool.query(
+          "SELECT * FROM branches WHERE id=$1 AND organization_id=$2",
+          [invoice.branch_id, organization_id],
+        ),
+        pool.query("SELECT * FROM organizations WHERE id=$1", [organization_id]),
+        pool.query(
+          "SELECT id,name FROM users WHERE id=$1 AND organization_id=$2",
+          [invoice.fulfield_by, organization_id],
+        ),
+        pool.query(
+          `SELECT
+             id, payment_no, type, payment_method, amount, currency, status,
+             created_at, completed_at
+           FROM payments
+           WHERE payment_no=$1 AND organization_id=$2
+             AND quary_id=$3 AND type='credit'`,
+          [invoice.payment_no, organization_id, invoice.quary_id],
+        ),
+      ]);
+
+    const pdf = await generate_invoice_pdf({
+      invoice,
+      client: client.rows[0] || {},
+      quary: quary.rows[0] || {},
+      branch: branch.rows[0] || {},
+      organization: organization.rows[0] || {},
+      fulfield_by: user.rows[0] || {},
+      payment: payment.rows[0] || {},
+    });
+    const safeNumber = String(invoice.payment_no || invoice.id).replace(
+      /[^a-zA-Z0-9_-]/g,
+      "_",
+    );
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="Invoice-${safeNumber}.pdf"`,
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error("Invoice PDF download failed:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not generate invoice PDF.",
     });
   }
 };

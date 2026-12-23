@@ -2,6 +2,7 @@ import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
   get_client_invoices,
+  download_invoice_pdf,
   get_invoice,
   get_invoice_by_payment_no,
   get_quary_invoices,
@@ -22,6 +23,13 @@ router.get(
   authenticate,
   check_permission("invoices", "read"),
   get_invoice,
+);
+
+router.get(
+  "/download/:id",
+  authenticate,
+  check_permission("invoices", "read"),
+  download_invoice_pdf,
 );
 
 router.get(
