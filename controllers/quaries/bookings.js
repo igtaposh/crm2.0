@@ -134,24 +134,24 @@ async function context(db, req, lock = false) {
     transport: quary.transport,
   };
 
-  // Get attached destinations
+  // Get the destinations saved on the query.
   const { rows: destinations } = await db.query(
     `SELECT destination.id, destination.title
-     FROM itinerary_destinations
+     FROM quary_destinations query_destination
 
      JOIN active_destinations destination
-       ON destination.id = itinerary_destinations.destination_id
+       ON destination.id = query_destination.destination_id
 
      WHERE destination.organization_id = $1
        AND (
          destination.branch_id IS NULL
          OR destination.branch_id = $2
        )
-       AND itinerary_destinations.itinerary_id = $3
+       AND query_destination.quary_id = $3
        AND destination.status = 'active'
 
-     ORDER BY itinerary_destinations.visit_order`,
-    [quary.organization_id, quary.branch_id, booking_context.itinerary_id],
+     ORDER BY query_destination.visit_order, destination.title`,
+    [quary.organization_id, quary.branch_id, booking_context.quary_id],
   );
 
   const destination_ids = destinations.map(item => item.id);
@@ -164,10 +164,11 @@ async function context(db, req, lock = false) {
         hotel.phone,
         hotel.destinations AS destination_id
 
-     FROM quary_hotels
+     FROM active_hotels hotel
 
-     JOIN active_hotels hotel
-       ON hotel.id = quary_hotels.hotel_id
+     LEFT JOIN quary_hotels selected_hotel
+       ON selected_hotel.hotel_id = hotel.id
+       AND selected_hotel.quary_id = $3
 
      JOIN active_hotel_vendors vendor
        ON vendor.id = hotel.vendor
@@ -175,11 +176,10 @@ async function context(db, req, lock = false) {
 
      WHERE hotel.organization_id = $1
        AND (hotel.branch_id IS NULL OR hotel.branch_id = $2)
-       AND quary_hotels.quary_id = $3
        AND hotel.status = 'active'
        AND hotel.destinations = ANY($4::uuid[])
 
-     ORDER BY quary_hotels.checkin_order`,
+     ORDER BY selected_hotel.checkin_order NULLS LAST, hotel.name`,
     [quary.organization_id, quary.branch_id, quary.quary_id, destination_ids],
   );
 

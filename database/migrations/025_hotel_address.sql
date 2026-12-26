@@ -1,0 +1,2 @@
+ALTER TABLE hotels
+ADD COLUMN IF NOT EXISTS address TEXT;

@@ -11,7 +11,8 @@ export async function getPlanner(req, res) {
   );
   const result = await pool.query(
     `SELECT q.id,q.quary_no,q.branch_id,q.itinerary_id,q.status,q.payment_status,
-            q.date_from::text,q.date_to::text,q.adults,q.childs,q.currency,
+            q.date_from::text,q.date_to::text,CURRENT_DATE::text AS today,
+            q.adults,q.childs,q.currency,
             q.date_to - q.date_from + 1 AS total_days,
             COALESCE(c.name,c.company_name) AS client_name,i.name AS itinerary_name,
             qt.transport_id
@@ -57,7 +58,7 @@ export async function getPlanner(req, res) {
   ];
   const hotels = (
     await pool.query(
-      `SELECT h.id,h.name,h.destinations,h.stars,h.cover_image_link,h.base_price,h.currency,
+      `SELECT h.id,h.name,h.phone,h.destinations,h.stars,h.cover_image_link,h.base_price,h.currency,
        h.price_valid_from::text,h.price_valid_to::text,ih.checkin_order
      FROM active_hotels h
      JOIN active_hotel_vendors v ON v.id=h.vendor AND v.organization_id=h.organization_id
@@ -74,7 +75,9 @@ export async function getPlanner(req, res) {
   // The planner ranks vehicles using their linked destinations and location.
   const vehicles = (
     await pool.query(
-      `SELECT t.id,t.vehicle_name AS name,t.vehicle_type,t.location,c.destination_ids,c.destination_names,
+      `SELECT t.id,t.vehicle_name AS name,t.vehicle_type,t.vehicle_number,t.phone,
+       t.location,c.destination_ids,c.destination_names,
+       op.name AS operator,op.phone AS operator_phone,
        t.cover_image_link,t.base_price,t.currency,t.price_valid_from::text,t.price_valid_to::text
      FROM active_transports t
      LEFT JOIN transport_coverage c ON c.transport_id=t.id

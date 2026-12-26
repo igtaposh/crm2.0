@@ -4,6 +4,7 @@ import express from "express";
 import { authenticate, check_permission } from "../../middlewares/auth.js";
 import {
   delete_quary,
+  discard_quary,
   assign_quary,
   assign_quary_itinerary,
   create_quary,
@@ -96,6 +97,12 @@ router.delete(
   authenticate,
   check_permission("quaries", "delete"),
   delete_quary,
+);
+router.delete(
+  "/discard/:id",
+  authenticate,
+  check_permission("quaries", "delete"),
+  discard_quary,
 );
 
 export default router;

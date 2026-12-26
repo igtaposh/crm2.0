@@ -630,6 +630,7 @@ export const list_payments = async (req, res) => {
       `SELECT
          p.*,
          q.quary_no, q.deleted_at AS quary_no_deleted_at,
+         c.client_type,
          c.name AS client_name, c.deleted_at AS client_name_deleted_at,
          b.branch_name,
          COALESCE(u.name, p.deleted_user_name || ' (No longer available)') AS fulfield_by_name

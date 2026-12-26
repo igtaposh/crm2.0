@@ -19,10 +19,10 @@ CREATE TABLE IF NOT EXISTS quaries (
     tax_amount NUMERIC(12, 2) NOT NULL CHECK (tax_amount > 0),
     final_amount NUMERIC(12, 2) NOT NULL CHECK (final_amount > 0),
     currency VARCHAR(3) DEFAULT 'inr', 
-    payment_status VARCHAR(150)  DEFAULT 'partial' CHECK (payment_status IN ('paid','partial', 'refunded', 'completed', 'cancelled')),
+    payment_status VARCHAR(150)  DEFAULT 'pending' CHECK (payment_status IN ('paid','partial', 'refunded', 'completed', 'cancelled', 'pending')),
     partial_paid_amount INTEGER,
     payment_method VARCHAR(100) CHECK (payment_method IN ('cash','upi','neft', 'rtgs','cheque','gateway')),
-    status VARCHAR(150) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed', 'ongoing', 'completed', 'cancelled')),
+    status VARCHAR(150) NOT NULL DEFAULT 'draft' CHECK (status IN ('pending','confirmed', 'ongoing', 'completed', 'cancelled', 'draft')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     

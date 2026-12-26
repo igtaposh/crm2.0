@@ -7,6 +7,7 @@ export const create_hotel = async (req, res) => {
     destinations,
     vendor,
     name,
+    address,
     phone,
     stars,
     cover_image_link,
@@ -73,6 +74,16 @@ export const create_hotel = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid hotel name.",
+      });
+    }
+
+    if (
+      address != null &&
+      (typeof address !== "string" || address.length > 500)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Hotel address must be 500 characters or less.",
       });
     }
 
@@ -255,6 +266,7 @@ export const create_hotel = async (req, res) => {
              destinations,
              vendor,
              name,
+             address,
              slug,
              phone,
              stars,
@@ -267,9 +279,9 @@ export const create_hotel = async (req, res) => {
              description, creator_id, creator_name
            )
            VALUES (
-             $1, $2, $3, $4, $5,
-             $6, $7, $8, $9, $10::jsonb,
-             $11, $12, $13, $14, $15, $16, (SELECT name FROM users WHERE id = $16 AND organization_id = $1))
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11::jsonb,
+             $12, $13, $14, $15, $16, $17, (SELECT name FROM users WHERE id = $17 AND organization_id = $1))
            RETURNING *`,
           [
             organization_id,
@@ -277,6 +289,7 @@ export const create_hotel = async (req, res) => {
             destinations,
             vendor,
             name.trim(),
+            address?.trim() || null,
             slug,
             phone || null,
             stars,
@@ -440,6 +453,7 @@ export const update_hotel = async (req, res) => {
     destinations,
     vendor,
     name,
+    address,
     phone,
     stars,
     cover_image_link,
@@ -516,6 +530,16 @@ export const update_hotel = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid hotel name.",
+      });
+    }
+
+    if (
+      address != null &&
+      (typeof address !== "string" || address.length > 500)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Hotel address must be 500 characters or less.",
       });
     }
 
@@ -745,22 +769,24 @@ export const update_hotel = async (req, res) => {
              destinations = $2,
              vendor = $3,
              name = $4,
-             slug = $5,
-             phone = $6,
-             stars = $7,
-             cover_image_link = $8,
-             images_link = $9::jsonb,
-             price_valid_from = $10,
-             price_valid_to = $11,
-             description = $12,
+             address = $5,
+             slug = $6,
+             phone = $7,
+             stars = $8,
+             cover_image_link = $9,
+             images_link = $10::jsonb,
+             price_valid_from = $11,
+             price_valid_to = $12,
+             description = $13,
              updated_at = NOW()
-           WHERE id = $13 AND organization_id = $14
+           WHERE id = $14 AND organization_id = $15
            RETURNING *`,
           [
             branch_id || null,
             destinations,
             vendor,
             name.trim(),
+            address?.trim() || null,
             slug,
             phone || null,
             stars,

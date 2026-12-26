@@ -399,6 +399,7 @@ export const search_clients = async (req, res) => {
          status
        FROM active_clients
        WHERE organization_id = $1
+       AND status = 'active'
        AND (
          name ILIKE $2
          OR company_name ILIKE $2

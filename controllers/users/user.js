@@ -826,9 +826,23 @@ export const list_users = async (req, res) => {
     const { organization_id } = req.user;
 
     const users = await pool.query(
-      `SELECT u.id, u.name, u.email, u.status, u.designation, u.last_login_at, u.branch_id,
-              u.role_id, r.name AS role
-       FROM users u JOIN user_roles r ON r.id = u.role_id
+      `SELECT u.id, u.name, u.email, u.phone, u.status, u.designation,
+              u.last_login_at, u.created_at, u.branch_id, b.branch_name,
+              u.role_id, r.name AS role,
+              COALESCE(
+                (SELECT json_agg(
+                   json_build_object('module', p.module, 'action', p.action)
+                   ORDER BY p.module, p.action
+                 )
+                 FROM role_permissions rp
+                 JOIN permissions p ON p.id = rp.permission_id
+                 WHERE rp.role_id = u.role_id),
+                '[]'::json
+              ) AS permissions
+       FROM users u
+       JOIN user_roles r ON r.id = u.role_id
+       LEFT JOIN branches b ON b.id = u.branch_id
+         AND b.organization_id = u.organization_id
        WHERE u.organization_id = $1`,
       [organization_id],
     );

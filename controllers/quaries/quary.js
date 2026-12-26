@@ -798,7 +798,7 @@ export const update_quary = async (req, res) => {
       });
     }
 
-    if (quary.rows[0].status !== "pending") {
+    if (!["pending", "draft"].includes(quary.rows[0].status)) {
       await db.query("ROLLBACK");
 
       return res.status(409).json({
@@ -963,7 +963,7 @@ export const assign_quary = async (req, res) => {
          updated_at = NOW()
        WHERE id = $2
        AND organization_id = $3
-       AND status IN ('pending', 'confirmed', 'ongoing')
+       AND status IN ('pending', 'draft', 'confirmed', 'ongoing')
        RETURNING *`,
       [assigned_to, id, organization_id],
     );
@@ -1024,7 +1024,7 @@ export const assign_quary_itinerary = async (req, res) => {
 
     const quary = await db.query(
       `SELECT id,organization_id,branch_id,currency FROM active_quaries
-       WHERE id = $1 AND organization_id = $2 AND status = 'pending'
+       WHERE id = $1 AND organization_id = $2 AND status IN ('pending', 'draft')
        FOR UPDATE`,
       [id, organization_id],
     );
@@ -1069,7 +1069,7 @@ export const assign_quary_itinerary = async (req, res) => {
          updated_at = NOW()
        WHERE id = $2
        AND organization_id = $3
-       AND status = 'pending'
+       AND status IN ('pending', 'draft')
        RETURNING *`,
       [itinerary_id, id, organization_id],
     );
@@ -1196,7 +1196,7 @@ export const update_quary_price = async (req, res) => {
       `SELECT id, itinerary_id FROM active_quaries
        WHERE id = $1
        AND organization_id = $2
-       AND status = 'pending'
+       AND status IN ('pending', 'draft')
        AND payment_method IS NULL
        AND payment_status = 'partial'`,
       [id, organization_id],
@@ -1285,7 +1285,7 @@ export const update_quary_price = async (req, res) => {
          updated_at = NOW()
        WHERE id = $6
        AND organization_id = $7
-       AND status = 'pending'
+       AND status IN ('pending', 'draft')
        AND payment_method IS NULL
        AND payment_status = 'partial'
        AND itinerary_id IS NOT DISTINCT FROM $8::uuid
@@ -1343,7 +1343,7 @@ export const update_quary_status = async (req, res) => {
     }
 
     if (
-      !["pending", "confirmed", "ongoing", "completed", "cancelled"].includes(
+      !["pending", "draft", "confirmed", "ongoing", "completed", "cancelled"].includes(
         status,
       )
     ) {
@@ -1449,5 +1449,42 @@ export const delete_quary = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Could not delete this query." });
+  }
+};
+
+export const discard_quary = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `DELETE FROM quaries
+       WHERE id = $1
+         AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id = $3)
+         AND status IN ('pending', 'draft')
+       RETURNING id`,
+      [req.params.id, req.user.organization_id, req.user.branch_id],
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending query or draft not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Query discarded permanently.",
+    });
+  } catch (error) {
+    if (error.code === "22P02") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid query ID.",
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: "Could not discard this query.",
+    });
   }
 };
