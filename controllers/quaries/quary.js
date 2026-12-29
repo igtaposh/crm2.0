@@ -2,6 +2,8 @@ import { saveSelections } from "./selections.js";
 import pool from "../../config/db.js";
 import { randomUUID } from "node:crypto";
 import { queue_email_job } from "../../utils/email_jobs.js";
+import { queue_message } from "../../utils/whatsapp.js";
+import { build_template_payload } from "../../utils/whatsapp_data.js";
 import {
   get_itinerary_pdf_snapshot,
   get_itinerary_data_snapshot,
@@ -1062,9 +1064,10 @@ export const assign_quary_itinerary = async (req, res) => {
       });
     }
 
+    let new_itinerary_base_price = 0;
     if (itinerary_id) {
       const itinerary = await db.query(
-        `SELECT id FROM active_itineraries
+        `SELECT id, base_price FROM active_itineraries
          WHERE id = $1
          AND organization_id = $2
          AND user_id = $3
@@ -1081,6 +1084,7 @@ export const assign_quary_itinerary = async (req, res) => {
           message: "Invalid or inactive itinerary.",
         });
       }
+      new_itinerary_base_price = Number(itinerary.rows[0].base_price || 0);
     }
 
     if (!(await saveSelections(db, quary.rows[0], req.body))) {
@@ -1120,10 +1124,20 @@ export const assign_quary_itinerary = async (req, res) => {
       }
     }
 
+    const old_snapshot = quary.rows[0].itinerary_snapshot;
+    const old_itinerary_base_price = Number(
+      old_snapshot?.itinerary?.base_price || old_snapshot?.base_price || 0,
+    );
+
     const result = await db.query(
       `UPDATE active_quaries SET
          itinerary_id = $1,
          itinerary_snapshot = $2::jsonb,
+         sub_total = GREATEST(0, COALESCE(sub_total, 0) - $6 + $7),
+         final_amount = GREATEST(
+           0,
+           GREATEST(0, COALESCE(sub_total, 0) - $6 + $7) - COALESCE(discount, 0) + COALESCE(tax_amount, 0)
+         ),
          updated_at = NOW()
        WHERE id = $3
        AND organization_id = $4
@@ -1136,6 +1150,8 @@ export const assign_quary_itinerary = async (req, res) => {
         id,
         organization_id,
         req.user.branch_id,
+        old_itinerary_base_price,
+        new_itinerary_base_price,
       ],
     );
 
@@ -1473,6 +1489,35 @@ export const update_quary_status = async (req, res) => {
             recipient: snapshot.client.email,
             payload: { snapshot },
           });
+        }
+      }
+
+      if (status === "confirmed" || status === "cancelled") {
+        const wa_template_type =
+          status === "confirmed" ? "query_confirmed" : "trip_cancellation";
+        const wa_payload = await build_template_payload(db, {
+          quary_id: id,
+          organization_id,
+          branch_id: quary.branch_id,
+          template_type: wa_template_type,
+          cancellation_reason:
+            req.body?.cancellation_reason || req.body?.reason || null,
+          refundable_amount: req.body?.refundable_amount ?? null,
+        });
+        if (!wa_payload.error && wa_payload.recipient_phone) {
+          await queue_message(
+            db,
+            {
+              organization_id,
+              branch_id: quary.branch_id,
+              quary_id: id,
+            },
+            wa_template_type,
+            wa_payload.recipient_name,
+            wa_payload.recipient_phone,
+            wa_payload.template_params,
+            `${wa_template_type}:${id}:${Date.now()}`,
+          );
         }
       }
     }

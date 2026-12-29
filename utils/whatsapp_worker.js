@@ -67,13 +67,21 @@ export const mirror_email = async (db = pool) => {
     email_job_id: job.id,
   };
 
-  // Format dates
+  // Format dates and times
   const format_date = (value) => {
     return new Date(value).toLocaleDateString("en-IN", {
       timeZone: "Asia/Kolkata",
       day: "numeric",
       month: "short",
       year: "numeric",
+    });
+  };
+
+  const format_time = (value) => {
+    return new Date(value).toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
     });
   };
 
@@ -166,10 +174,21 @@ export const mirror_email = async (db = pool) => {
         quary.adults,
         quary.childs,
       ];
-    } else if (
-      notification_type === "first_payment" ||
-      notification_type === "payment_receipt"
-    ) {
+    } else if (notification_type === "payment_receipt") {
+      const currency = (payment.currency || quary.currency || "INR").toUpperCase();
+      const paid_at = payment.completed_at || payment.created_at || new Date();
+      params = [
+        client.name,
+        quary.quary_no,
+        payment.payment_no,
+        format_date(paid_at),
+        format_time(paid_at),
+        `${currency} ${Number(payment.amount ?? 0).toFixed(2)}`,
+        `${currency} ${Number(quary.final_amount ?? 0).toFixed(2)}`,
+        `${currency} ${Number(payment_summary.total_received ?? 0).toFixed(2)}`,
+        `${currency} ${Number(invoice.due_amount ?? 0).toFixed(2)}`,
+      ];
+    } else if (notification_type === "first_payment") {
       const currency = payment.currency || quary.currency;
 
       const payment_details =
@@ -186,12 +205,10 @@ export const mirror_email = async (db = pool) => {
       params.push(due_details);
       params.push(trip);
 
-      if (notification_type === "first_payment") {
-        if (job.payload.itinerary_document) {
-          params.push("sent separately");
-        } else {
-          params.push("to follow when available");
-        }
+      if (job.payload.itinerary_document) {
+        params.push("sent separately");
+      } else {
+        params.push("to follow when available");
       }
     }
 
@@ -269,6 +286,76 @@ async function claim_whatsapp_message(db) {
   }
 }
 
+export async function queue_due_trip_reminders(db = pool) {
+  const { rows } = await db.query(
+    `SELECT
+        q.id AS quary_id,
+        q.organization_id,
+        q.branch_id,
+        q.quary_no,
+        q.date_from::text AS date_from,
+        q.date_to::text AS date_to,
+        q.adults,
+        q.childs,
+        c.name AS client_name,
+        c.phone AS client_phone,
+        COALESCE(i.name, 'Custom Itinerary') AS itinerary_name
+     FROM active_quaries q
+     JOIN clients c
+       ON c.id = q.client
+       AND c.organization_id = q.organization_id
+     LEFT JOIN itineraries i
+       ON i.id = q.itinerary_id
+     WHERE q.status IN ('confirmed', 'ongoing')
+       AND q.date_from = (CURRENT_DATE + INTERVAL '1 day')::date
+       AND c.phone IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1
+         FROM whatsapp_messages wm
+         WHERE wm.event_key = 'trip_reminder:' || q.id::text || ':' || q.date_from::text
+       )
+     LIMIT 25`,
+  );
+
+  if (!rows.length) return 0;
+
+  const format_date = (value) =>
+    new Date(value).toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+
+  let queued = 0;
+  for (const row of rows) {
+    const params = [
+      row.client_name || "Guest",
+      row.quary_no,
+      row.itinerary_name,
+      format_date(row.date_from),
+      format_date(row.date_to),
+      String(row.adults ?? 0),
+      String(row.childs ?? 0),
+    ];
+    await queue_message(
+      db,
+      {
+        organization_id: row.organization_id,
+        branch_id: row.branch_id,
+        quary_id: row.quary_id,
+      },
+      "trip_reminder",
+      row.client_name || "Guest",
+      row.client_phone,
+      params,
+      `trip_reminder:${row.quary_id}:${row.date_from}`,
+    );
+    queued += 1;
+  }
+  return queued;
+}
+
 export async function run_whatsapp_worker_once({
   db = pool,
   whatsapp_sender = send_whatsapp,
@@ -278,6 +365,12 @@ export async function run_whatsapp_worker_once({
     mirrored = await mirror_email(db);
   } catch (error) {
     console.error("WhatsApp email mirror failed:", error.message);
+  }
+
+  try {
+    await queue_due_trip_reminders(db);
+  } catch (error) {
+    console.error("WhatsApp trip reminder scheduler failed:", error.message);
   }
 
   const message = await claim_whatsapp_message(db);
@@ -330,7 +423,15 @@ export async function run_whatsapp_worker_once({
     ],
   );
 
-  if (sent && ["hotel_request", "transport_request"].includes(message.notification_type)) {
+  if (
+    sent &&
+    [
+      "hotel_request",
+      "transport_request",
+      "hotel_booking",
+      "transport_booking",
+    ].includes(message.notification_type)
+  ) {
     await db.query(
       `UPDATE bookings SET status = 'sent', sent_at = NOW(), updated_at = NOW()
        WHERE id = $1 AND status = 'pending'`,

@@ -113,10 +113,13 @@ export const whatsapp_webhook = async (req, res) => {
                  failure_reason = $3,
                  updated_at = NOW()
              WHERE provider_message_id = $1
-               AND '91' || recipient_phone = $4
+               AND regexp_replace(COALESCE(recipient_phone, ''), '\\D', '', 'g') IN (
+                 $4,
+                 regexp_replace($4, '^91', '')
+               )
                AND (
                  status = 'sent'
-                 OR (status = 'delivered' AND $2 = 'read')
+                 OR (status = 'delivered' AND $2 IN ('read', 'failed'))
                )`,
             [provider_message_id, status, failure_reason, recipient_phone],
           );
@@ -188,7 +191,10 @@ export const whatsapp_webhook = async (req, res) => {
                 $3
              FROM whatsapp_messages
              WHERE provider_message_id = $4
-               AND '91' || recipient_phone = $5
+               AND regexp_replace(COALESCE(recipient_phone, ''), '\\D', '', 'g') IN (
+                 $5,
+                 regexp_replace($5, '^91', '')
+               )
              ON CONFLICT DO NOTHING`,
             [
               content,

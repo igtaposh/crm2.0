@@ -20,24 +20,31 @@ async function context(db, req, lock = false) {
   // Get quary details
   const { rows: quaries } = await db.query(
     `SELECT
-        id AS quary_id,
-        adults, childs,
+        quaries.id AS quary_id,
+        quaries.adults, quaries.childs,
         (SELECT transport_id FROM quary_transport WHERE quary_id=quaries.id) AS transport,
-        organization_id,
-        branch_id,
-        quary_no,
-        status,
-        deleted_at,
-        client,
-        itinerary_id,
-        date_from::text,
-        date_to::text,
-        CURRENT_DATE::text AS today
+        quaries.organization_id,
+        quaries.branch_id,
+        quaries.quary_no,
+        quaries.status,
+        quaries.deleted_at,
+        quaries.client,
+        quaries.itinerary_id,
+        quaries.date_from::text,
+        quaries.date_to::text,
+        quaries.sub_total,
+        quaries.final_amount,
+        quaries.currency,
+        CURRENT_DATE::text AS today,
+        o.name AS organization_name,
+        b.branch_name
      FROM quaries
-     WHERE id = $1
-       AND organization_id = $2
-       AND ($3::uuid IS NULL OR branch_id = $3)
-     ${lock ? "FOR UPDATE" : ""}`,
+     LEFT JOIN organizations o ON o.id = quaries.organization_id
+     LEFT JOIN branches b ON b.id = quaries.branch_id
+     WHERE quaries.id = $1
+       AND quaries.organization_id = $2
+       AND ($3::uuid IS NULL OR quaries.branch_id = $3)
+     ${lock ? "FOR UPDATE OF quaries" : ""}`,
     [req.params.id, req.user.organization_id, req.user.branch_id],
   );
 
@@ -114,11 +121,15 @@ async function context(db, req, lock = false) {
     quary_id: quary.quary_id,
     organization_id: quary.organization_id,
     branch_id: quary.branch_id,
+    organization_name: quary.branch_name || quary.organization_name || "Organization",
     quary_no: quary.quary_no,
     status: quary.status,
     booking_error,
     date_from: quary.date_from,
     date_to: quary.date_to,
+    sub_total: Number(quary.sub_total ?? 0),
+    final_amount: Number(quary.final_amount ?? 0),
+    currency: quary.currency || "inr",
     client: client.name,
     itinerary_id: itinerary?.id ?? null,
     adults: quary.adults,
@@ -136,7 +147,8 @@ async function context(db, req, lock = false) {
 
      WHERE destination.organization_id = $1
        AND (
-         destination.branch_id IS NULL
+         $2::uuid IS NULL
+         OR destination.branch_id IS NULL
          OR destination.branch_id = $2
        )
        AND query_destination.quary_id = $3
@@ -154,6 +166,7 @@ async function context(db, req, lock = false) {
         hotel.id,
         hotel.name,
         hotel.phone,
+        hotel.base_price,
         hotel.destinations AS destination_id
 
      FROM active_hotels hotel
@@ -167,7 +180,7 @@ async function context(db, req, lock = false) {
        AND vendor.organization_id = hotel.organization_id
 
      WHERE hotel.organization_id = $1
-       AND (hotel.branch_id IS NULL OR hotel.branch_id = $2)
+       AND ($2::uuid IS NULL OR hotel.branch_id IS NULL OR hotel.branch_id = $2)
        AND hotel.status = 'active'
        AND hotel.destinations = ANY($4::uuid[])
 
@@ -196,12 +209,14 @@ async function context(db, req, lock = false) {
      WHERE transport.organization_id = $1
 
        AND (
-         transport.branch_id IS NULL
+         $2::uuid IS NULL
+         OR transport.branch_id IS NULL
          OR transport.branch_id = $2
        )
 
        AND (
-         operator.branch_id IS NULL
+         $2::uuid IS NULL
+         OR operator.branch_id IS NULL
          OR operator.branch_id = $2
        )
 
@@ -387,12 +402,13 @@ export async function list_bookings(req, res, next) {
          AND (
            $4 OR notification_type NOT IN (
              'first_payment',
-             'payment_receipt'
+             'payment_receipt',
+             'refund_confirmation'
            )
          )
 
-         AND ($5 OR notification_type <> 'hotel_request')
-         AND ($6 OR notification_type <> 'transport_request')
+         AND ($5 OR notification_type NOT IN ('hotel_request', 'hotel_booking', 'hotel_confirmation', 'hotel_accommodation_details'))
+         AND ($6 OR notification_type NOT IN ('transport_request', 'transport_booking', 'transport_confirmation', 'transport_details'))
 
        ORDER BY created_at DESC`,
       [
@@ -451,12 +467,19 @@ export async function create_booking(req, res) {
   const end_date = is_hotel ? req.body.end_date : start_date;
 
   const category = is_hotel ? req.body.room_type : req.body.seat_type;
+  const raw_amount = req.body.amount;
+  const has_amount =
+    raw_amount !== undefined && raw_amount !== null && String(raw_amount).trim() !== "";
+  const transport_amount = !is_hotel && has_amount ? Number(raw_amount) : null;
 
   // Validate booking details
   if (
     !["hotel", "transport"].includes(kind) ||
     !uuid.test(request_id) ||
     !uuid.test(resource_id) ||
+    (!is_hotel &&
+      transport_amount !== null &&
+      (!Number.isFinite(transport_amount) || transport_amount < 0)) ||
     typeof start_date !== "string" ||
     typeof end_date !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/.test(start_date) ||
@@ -527,18 +550,45 @@ export async function create_booking(req, res) {
     const resource = suppliers.find((supplier) => supplier.id === resource_id);
 
     // Validate supplier and booking dates
-    if (
-      !resource ||
-      start_date < booking_context.today ||
-      start_date < booking_context.date_from ||
-      end_date > booking_context.date_to ||
-      (is_hotel && resource.destination_id !== req.body.destination_id)
-    ) {
+    if (!resource) {
+      console.error("Booking supplier not found:", {
+        kind,
+        resource_id,
+        quary_id: booking_context.quary_id,
+        available_ids: suppliers.map((s) => s.id),
+      });
       await db.query("ROLLBACK");
-
       return res.status(400).json({
         message:
-          "Select an eligible supplier and dates within the active trip.",
+          `Selected ${kind} (${resource_id}) is not active or not eligible for this query's destinations/branch (available: ${suppliers.length}).`,
+      });
+    }
+
+    if (start_date < booking_context.today) {
+      await db.query("ROLLBACK");
+      return res.status(400).json({
+        message: `Booking start date (${start_date}) cannot be before today (${booking_context.today}).`,
+      });
+    }
+
+    if (
+      start_date < booking_context.date_from ||
+      end_date > booking_context.date_to
+    ) {
+      await db.query("ROLLBACK");
+      return res.status(400).json({
+        message: `Booking dates (${start_date} to ${end_date}) must be within trip dates (${booking_context.date_from} to ${booking_context.date_to}).`,
+      });
+    }
+
+    if (
+      is_hotel &&
+      req.body.destination_id &&
+      resource.destination_id !== req.body.destination_id
+    ) {
+      await db.query("ROLLBACK");
+      return res.status(400).json({
+        message: "Selected hotel does not match the chosen destination.",
       });
     }
 
@@ -592,13 +642,26 @@ export async function create_booking(req, res) {
     };
 
     // Add hotel-specific details
+    const hotel_base_price = is_hotel ? Number(resource.base_price ?? 0) : 0;
+    const hotel_total = is_hotel && hotel_base_price > 0
+      ? Math.round(hotel_base_price * Math.max(1, nights))
+      : 0;
+
     if (is_hotel) {
       details.meal_type = req.body.meal_type;
       details.days = days;
       details.nights = nights;
+      if (hotel_base_price > 0) {
+        details.base_price = hotel_base_price;
+        details.total_amount = hotel_total;
+      }
     } else {
       details.pickup_location = pickup_location.trim();
       details.drop_location = drop_location.trim();
+      if (transport_amount !== null) {
+        details.amount = transport_amount;
+        details.total_amount = Math.round(transport_amount * pax);
+      }
     }
 
     // Generate secure booking response token
@@ -645,42 +708,46 @@ export async function create_booking(req, res) {
 
     const booking = bookings[0];
 
-    // Prepare supplier name
-    let supplier_name = resource.operator;
+    const format_booking_date = (value) =>
+      new Date(value).toLocaleDateString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
 
+    // Prepare WhatsApp template parameters matching Meta approved templates
+    let notification_type;
+    let params;
     if (is_hotel) {
-      supplier_name = resource.name;
-    }
-
-    // Prepare WhatsApp template parameters
-    const params = [
-      booking_context.quary_no,
-      supplier_name,
-      booking_context.client,
-      guests,
-      travel,
-    ];
-
-    if (is_hotel) {
-      params.push(`${category} • ${requirements}`, details.meal_type);
-    } else {
-      const vehicle_details = [
+      notification_type = "hotel_booking";
+      params = [
         resource.name,
-        resource.vehicle_type,
-        resource.vehicle_number,
-        resource.phone,
-        resource.operator_phone,
-      ]
-        .filter(Boolean)
-        .join(" • ");
-
-      params.push(vehicle_details, `${category} • ${requirements}`);
+        booking_context.organization_name || "Organization",
+        booking_context.client,
+        guests,
+        category,
+        details.meal_type || "Standard",
+        requirements || notes || "None",
+        format_booking_date(start_date),
+        format_booking_date(end_date),
+        `${days} days / ${nights} nights`,
+      ];
+    } else {
+      notification_type = "transport_booking";
+      params = [
+        resource.operator || resource.name || "Operator",
+        booking_context.client,
+        guests,
+        resource.vehicle_number || "TBA",
+        category,
+        requirements || "Standard",
+        details.pickup_location,
+        details.drop_location,
+        format_booking_date(start_date),
+        notes || "None",
+      ];
     }
-
-    // Generate supplier response link
-    const response_url = `${public_url()}/api/bookings/respond/${token}`;
-
-    params.push(notes, response_url);
 
     // Queue WhatsApp message
     await queue_message(
@@ -689,16 +756,48 @@ export async function create_booking(req, res) {
         ...booking_context,
         booking_id: booking.id,
       },
-      `${kind}_request`,
+      notification_type,
       resource.name,
       resource.phone,
       params,
       `${booking.id}:request`,
     );
 
+    let updated_query_pricing = null;
+    const price_addition = is_hotel
+      ? hotel_total
+      : transport_amount !== null && transport_amount > 0
+        ? Math.round(transport_amount * pax)
+        : 0;
+
+    if (price_addition > 0) {
+      const { rows: updated_quaries } = await db.query(
+        `UPDATE quaries
+         SET sub_total = COALESCE(sub_total, 0) + $1,
+             final_amount = GREATEST(
+               0,
+               COALESCE(sub_total, 0) + $1 - COALESCE(discount, 0) + COALESCE(tax_amount, 0)
+             ),
+             updated_at = NOW()
+         WHERE id = $2
+           AND organization_id = $3
+         RETURNING sub_total, final_amount`,
+        [price_addition, booking_context.quary_id, booking_context.organization_id],
+      );
+      if (updated_quaries[0]) {
+        updated_query_pricing = {
+          sub_total: Number(updated_quaries[0].sub_total),
+          final_amount: Number(updated_quaries[0].final_amount),
+        };
+      }
+    }
+
     await db.query("COMMIT");
 
-    return res.status(201).json(booking);
+    return res.status(201).json({
+      ...booking,
+      ...(updated_query_pricing ? { query_pricing: updated_query_pricing } : {}),
+    });
   } catch (error) {
     await db.query("ROLLBACK");
 
@@ -935,11 +1034,44 @@ export async function resend_message(req, res) {
     }
 
     let can_resend = false;
-    if (["hotel_request", "hotel_confirmation"].includes(message.notification_type)) {
+    if (
+      [
+        "hotel_request",
+        "hotel_booking",
+        "hotel_confirmation",
+        "hotel_accommodation_details",
+      ].includes(message.notification_type)
+    ) {
       can_resend = access.hotel;
     }
-    if (["transport_request", "transport_confirmation"].includes(message.notification_type)) {
+    if (
+      [
+        "transport_request",
+        "transport_booking",
+        "transport_confirmation",
+        "transport_details",
+      ].includes(message.notification_type)
+    ) {
       can_resend = access.transport;
+    }
+    if (
+      [
+        "query_confirmed",
+        "trip_confirmation",
+        "trip_cancellation",
+        "trip_reminder",
+        "quary_acknowledgement",
+        "quary_status",
+      ].includes(message.notification_type)
+    ) {
+      can_resend = access.hotel || access.transport;
+    }
+    if (
+      ["payment_receipt", "first_payment", "refund_confirmation"].includes(
+        message.notification_type,
+      )
+    ) {
+      can_resend = access.payments;
     }
     if (!can_resend) {
       await db.query("ROLLBACK");
@@ -958,9 +1090,12 @@ export async function resend_message(req, res) {
       });
     }
 
-    const is_booking_request = ["hotel_request", "transport_request"].includes(
-      message.notification_type,
-    );
+    const is_booking_request = [
+      "hotel_request",
+      "transport_request",
+      "hotel_booking",
+      "transport_booking",
+    ].includes(message.notification_type);
 
     // Additional validation for booking requests
     if (is_booking_request) {

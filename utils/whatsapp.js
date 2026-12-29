@@ -1,3 +1,8 @@
+import {
+  WHATSAPP_TEMPLATES,
+  resolve_template_config,
+} from "./whatsapp_templates.js";
+
 export const public_url = () =>
   (
     process.env.BOOKING_PUBLIC_URL ||
@@ -5,6 +10,12 @@ export const public_url = () =>
   ).replace(/\/$/, "");
 
 export const templates = {
+  ...Object.fromEntries(
+    Object.entries(WHATSAPP_TEMPLATES).map(([key, config]) => [
+      key,
+      config.body_template,
+    ]),
+  ),
   hotel_request:
     "*Hotel booking request • {{1}}*\nDear {{2}}, please check availability for {{3}}.\nGuests: {{4}}\nStay: {{5}}\nRooms: {{6}}\nMeals: {{7}}\nNotes: {{8}}\nConfirm or reject securely: {{9}}\nThank you.",
   transport_request:
@@ -13,27 +24,16 @@ export const templates = {
     "*Hotel confirmed • {{1}}*\nDear {{2}}, your stay is confirmed.\nHotel: {{3}}\nStay: {{4}}\nGuests: {{5}}\nRooms: {{6}}\nRoom numbers: {{7}}\nDetails: {{8}}\nEnjoy your stay!",
   transport_confirmation:
     "*Transport confirmed • {{1}}*\nDear {{2}}, your ride is confirmed.\nTravel: {{3}}\nGuests: {{4}}\nVehicle: {{5}}\nDriver: {{6}}\nSeats: {{7}}\nDetails: {{8}}\nSafe travels!",
-  quary_acknowledgement:
-    "*Enquiry received • {{1}}*\nDear {{2}}, thank you for your enquiry.\nItinerary: {{3}}\nTravel from: {{4}}\nTravel to: {{5}}\nAdults: {{6}}\nChildren: {{7}}\nOur team will follow up.",
   quary_status:
     "*Trip update • {{1}}*\nDear {{2}}, your trip with {{3}} is {{4}}.\nTrip: {{5}}\nGuests: {{6}}\nContact: {{7}}\nThank you.",
   first_payment:
     "*First payment received • {{1}}*\nDear {{2}}, {{3}} received {{4}}.\nReference: {{5}}\nBalance: {{6}}\nTrip: {{7}}\nItinerary: {{8}}\nPlease find your invoice attached.",
-  payment_receipt:
-    "*Payment receipt • {{1}}*\nDear {{2}}, {{3}} received {{4}}.\nReference: {{5}}\nBalance: {{6}}\nTrip: {{7}}\nPlease find your invoice attached.",
   itinerary_followup:
     "*Your itinerary • {{1}}*\nDear {{2}}, here is your itinerary from {{3}}.\nTrip: {{4}}\nGuests: {{5}}\nContact: {{6}}\nPlease see the attached PDF.",
 };
 
 const named_template_parameters = {
-  quary_acknowledgement: [
-    "client",
-    "itinerary",
-    "travelfrom",
-    "travelto",
-    "adults",
-    "children",
-  ],
+  quary_acknowledgement: WHATSAPP_TEMPLATES.quary_acknowledgement.named_body_params,
 };
 
 export function render_message(type, values) {
@@ -43,7 +43,11 @@ export function render_message(type, values) {
         .replace(/\s+/g, " ")
         .trim() || "—",
   );
-  const content = templates[type].replace(
+  const template_body = templates[type];
+  if (!template_body) {
+    throw new Error(`Unsupported WhatsApp template type: ${type}`);
+  }
+  const content = template_body.replace(
     /{{(\d+)}}/g,
     (_, n) => params[n - 1],
   );
@@ -61,6 +65,12 @@ export async function queue_message(
   attachment = null,
 ) {
   const { content, params } = render_message(type, values);
+  const resolved = resolve_template_config(type);
+  const campaign_name =
+    resolved?.template_name ||
+    process.env["LEMINAI_TEMPLATE_" + type.toUpperCase()] ||
+    null;
+
   await db.query(
     `INSERT INTO whatsapp_messages
  (organization_id,branch_id,quary_id,booking_id,email_job_id,recipient_name,recipient_phone,
@@ -70,14 +80,14 @@ export async function queue_message(
       q.organization_id,
       q.branch_id,
       q.quary_id,
-      q.booking_id,
-      q.email_job_id,
+      q.booking_id || null,
+      q.email_job_id || null,
       name,
       phone,
       type,
       content,
       JSON.stringify(params),
-      process.env["LEMINAI_TEMPLATE_" + type.toUpperCase()],
+      campaign_name,
       key,
       attachment,
     ],
@@ -90,6 +100,7 @@ export async function send_whatsapp(row, request = fetch) {
   if (!api_key || !row.recipient_phone) {
     return {
       status: "failed",
+      retryable: false,
       reason: "LeMinAI API key or recipient is not configured.",
     };
   }
@@ -102,7 +113,11 @@ export async function send_whatsapp(row, request = fetch) {
         ? digits
         : null;
   if (!to) {
-    return { status: "failed", reason: "Recipient phone number is invalid." };
+    return {
+      status: "failed",
+      retryable: false,
+      reason: "Recipient phone number is invalid.",
+    };
   }
 
   const is_service_message = row.notification_type === "service_message";
@@ -113,17 +128,24 @@ export async function send_whatsapp(row, request = fetch) {
     if (row.provider_payload?.type !== "text" || typeof message !== "string") {
       return {
         status: "failed",
+        retryable: false,
         reason: "Queued service message payload is invalid.",
       };
     }
     endpoint = "/api/v1/messages/service";
     body = { to, type: "text", text: { body: message } };
   } else {
+    const resolved = resolve_template_config(row.notification_type);
     const template_environment_key =
+      resolved?.env_key ||
       "LEMINAI_TEMPLATE_" + row.notification_type.toUpperCase();
     const template_name =
-      row.campaign_name || process.env[template_environment_key];
-    const template_language = process.env.LEMINAI_TEMPLATE_LANGUAGE;
+      row.campaign_name ||
+      resolved?.template_name ||
+      process.env[template_environment_key];
+    const template_language =
+      resolved?.language || process.env.LEMINAI_TEMPLATE_LANGUAGE;
+
     if (!template_name) {
       return {
         status: "failed",
@@ -133,9 +155,22 @@ export async function send_whatsapp(row, request = fetch) {
     if (!template_language) {
       return {
         status: "failed",
+        retryable: false,
         reason: "LEMINAI_TEMPLATE_LANGUAGE is not configured.",
       };
     }
+    if (
+      resolved?.header_type === "document" &&
+      row.attachment &&
+      !row.media_token
+    ) {
+      return {
+        status: "failed",
+        retryable: false,
+        reason: "Document header media token is missing.",
+      };
+    }
+
     endpoint = "/api/v1/messages/template";
     const components = [];
     if (row.attachment) {

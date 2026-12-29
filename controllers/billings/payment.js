@@ -1,6 +1,8 @@
 import pool from "../../config/db.js";
 import { randomUUID } from "node:crypto";
 import { queue_email_job } from "../../utils/email_jobs.js";
+import { queue_message } from "../../utils/whatsapp.js";
+import { build_template_payload } from "../../utils/whatsapp_data.js";
 import {
   get_itinerary_pdf_snapshot,
   get_payment_email_snapshot,
@@ -488,6 +490,31 @@ export const update_quary_payment = async (req, res) => {
           recipient: email_snapshot.client.email,
           payload: { snapshot: payment_snapshot },
         });
+      }
+    }
+
+    if (transaction_type === "debit") {
+      const wa_payload = await build_template_payload(db, {
+        quary_id: id,
+        organization_id,
+        branch_id: quary_data.branch_id,
+        template_type: "refund_confirmation",
+        payment_id: payment.rows[0].id,
+      });
+      if (!wa_payload.error && wa_payload.recipient_phone) {
+        await queue_message(
+          db,
+          {
+            organization_id,
+            branch_id: quary_data.branch_id,
+            quary_id: id,
+          },
+          "refund_confirmation",
+          wa_payload.recipient_name,
+          wa_payload.recipient_phone,
+          wa_payload.template_params,
+          `refund_confirmation:${payment_no}`,
+        );
       }
     }
 
