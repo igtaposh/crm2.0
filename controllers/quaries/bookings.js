@@ -644,7 +644,7 @@ export async function create_booking(req, res) {
     // Add hotel-specific details
     const hotel_base_price = is_hotel ? Number(resource.base_price ?? 0) : 0;
     const hotel_total = is_hotel && hotel_base_price > 0
-      ? Math.round(hotel_base_price * Math.max(1, nights))
+      ? Math.round(hotel_base_price * Math.max(1, nights) * Math.max(1, pax))
       : 0;
 
     if (is_hotel) {

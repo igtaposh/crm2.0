@@ -339,7 +339,7 @@ test("create_booking adds hotel base_price * nights to query base price for 1-ni
       }
       if (sql.includes("FROM active_transports")) return { rows: [] };
       if (sql.includes("INSERT INTO bookings")) return { rows: [{ id: "booking-h1" }] };
-      if (sql.includes("UPDATE quaries")) return { rows: [{ sub_total: 15500, final_amount: 15500 }] };
+      if (sql.includes("UPDATE quaries")) return { rows: [{ sub_total: 19000, final_amount: 19000 }] };
       return { rows: [] };
     },
     release() {},
@@ -383,8 +383,8 @@ test("create_booking adds hotel base_price * nights to query base price for 1-ni
   }
 
   assert.equal(status, 201);
-  assert.deepEqual(body.query_pricing, { sub_total: 15500, final_amount: 15500 });
+  assert.deepEqual(body.query_pricing, { sub_total: 19000, final_amount: 19000 });
   const update = statements.find((s) => s.sql.includes("UPDATE quaries"));
   assert.ok(update);
-  assert.equal(update.params[0], 3500);
+  assert.equal(update.params[0], 7000);
 });
