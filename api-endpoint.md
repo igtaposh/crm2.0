@@ -200,10 +200,10 @@ For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles
 
 | API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
 |---|---|---|---|---|---|---|
-| `/api/hotel-vendor/create` | POST | User · vendors.create | — | — | `name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (required) | Create hotel vendor |
-| `/api/hotel-vendor/all` | GET | User · vendors.read | — | `branch_id`: UUID (optional)<br>`destination_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
+| `/api/hotel-vendor/create` | POST | User · vendors.create | — | — | `name`: string (required)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (required)<br>`address`: string (optional)<br>`notes`: string (optional) | Create hotel vendor |
+| `/api/hotel-vendor/all` | GET | User · vendors.read | — | `branch_id`: UUID (optional)<br>`status`: active / inactive (optional) | — | List hotel vendors |
 | `/api/hotel-vendor/me/:id` | GET | User · vendors.read | `id`: UUID (required) | — | — | Get hotel vendor |
-| `/api/hotel-vendor/update/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional)<br>`destination_ids`: UUID[] (optional) | Update hotel vendor with at least one field |
+| `/api/hotel-vendor/update/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `branch_id`: UUID (optional)<br>`name`: string (optional)<br>`email`: email string (optional)<br>`phone`: 10-digit string starting 6–9 (optional)<br>`address`: string (optional)<br>`notes`: string (optional) | Update hotel vendor with at least one field |
 | `/api/hotel-vendor/update/status/:id` | PATCH | User · vendors.update | `id`: UUID (required) | — | `status`: active / inactive (required)<br>`notes`: string (optional) | Update hotel vendor status |
 
 **POST `/api/hotel-vendor/create`**
@@ -211,11 +211,7 @@ For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles
 ```json
 {
   "name": "Valley Stays",
-  "phone": "9000000001",
-  "destination_ids": [
-    "{{destination_id}}",
-    "{{second_destination_id}}"
-  ]
+  "phone": "9000000001"
 }
 ```
 
@@ -225,11 +221,7 @@ For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles
 {
   "branch_id": "{{branch_id}}",
   "name": "Valley Stays Revised",
-  "phone": "9000000001",
-  "destination_ids": [
-    "{{destination_id}}",
-    "{{second_destination_id}}"
-  ]
+  "phone": "9000000001"
 }
 ```
 
@@ -500,6 +492,8 @@ For queries, itineraries, clients, destinations, hotels, hotel vendors, vehicles
 
 The creation drawer derives the travel month from the departure date. The saved query opens at `/queries/[id]`. Use the planner endpoint to reload its details. Each itinerary day accepts a unique nonnegative `day_number`, `title`, `description`, `starting_point`, `ending_point`, numeric `distance_km` and `travel_duration`. Include the day ID to edit it. Send `days` and `removed_day_ids` together to delete specific days. Omitted policy and term lists stay unchanged. Empty lists clear selections. Link the returned ID with `PATCH /api/quary/assign/itinerary/:id` while the query is pending or a draft. Hotel and vehicle selections do not reserve inventory.
 
+Query creation queues an acknowledgement for WhatsApp independently of email delivery. The WhatsApp worker sends it to the client's phone using the configured LeMinAI template, even when the customer has no email address.
+
 **POST `/api/quary/create`**
 
 ```json
@@ -564,3 +558,29 @@ The creation drawer derives the travel month from the departure date. The saved 
 | `/api/invoice/client/:client_id` | GET | User · invoices.read | `client_id`: UUID (required) | — | — | Get client invoices |
 
 The user profile includes permissions as an array of assigned id, module and action records.
+
+## WhatsApp
+
+| API Endpoint | Method | Authentication / Permission | URL Params | Query Params | Request Body | Description |
+|---|---|---|---|---|---|---|
+| `/api/whatsapp/send` | POST | User · quaries.update | — | — | `quary_id`: UUID (required)<br>`template_type`: configured notification template key (required)<br>`template_params`: string/number array matching the template placeholders (required)<br>`Idempotency-Key`: optional request header | Queue an approved WhatsApp template to the customer linked to the query |
+
+```json
+{
+  "quary_id": "{{quary_id}}",
+  "template_type": "quary_acknowledgement",
+  "template_params": [
+    "Q-123",
+    "Guest",
+    "Europe Tour",
+    "2 Jan 2027",
+    "8 Jan 2027",
+    "2",
+    "1"
+  ]
+}
+```
+
+The endpoint returns `202 Accepted`; the WhatsApp worker sends the message through LeMinAI and updates the message status asynchronously. Set one approved template name in `LEMINAI_TEMPLATE_<TEMPLATE_TYPE>` for each template type and set its language in `LEMINAI_TEMPLATE_LANGUAGE`. For the `query_received` acknowledgement template, named body parameters are sent as `number` (enquiry number), `client` (client name), `itinerary` (itinerary name), `travelfrom`, `travelto`, `adults`, and `childrens`. When retrying a request, reuse its `Idempotency-Key` header to avoid duplicate sends.
+
+Configure `LEMINAI_API_URL`, `LEMINAI_API_KEY`, `LEMINAI_TEMPLATE_LANGUAGE`, and the `LEMINAI_TEMPLATE_*` values in the server environment. Each configured template name must match an approved LeMinAI template, including its language and body parameters.

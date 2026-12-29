@@ -16,6 +16,7 @@ export const get_quary_email_snapshot = async (
        q.adults,
        q.childs,
        q.itinerary_id,
+       q.itinerary_snapshot,
        q.assigned_to,
        q.pickup_location,
        q.drop_location,
@@ -134,6 +135,7 @@ export const get_quary_email_snapshot = async (
       adults: row.adults,
       childs: row.childs,
       itinerary_id: row.itinerary_id,
+      itinerary_snapshot: row.itinerary_snapshot,
       itinerary_name: row.itinerary_name,
       pickup_location: row.pickup_location,
       drop_location: row.drop_location,
@@ -150,8 +152,70 @@ export const get_quary_email_snapshot = async (
   };
 };
 
+export const get_itinerary_data_snapshot = async (db, organization_id, itinerary_id) => {
+  const { rows } = await db.query(
+    `SELECT i.id, i.name, i.cover_image_link, i.images_link, i.currency,
+            i.base_price, i.inclusions, i.exclusions, i.notes,
+            docs.policies, docs.terms
+     FROM itineraries i
+     LEFT JOIN itinerary_documents docs ON docs.itinerary_id=i.id
+     WHERE i.id=$1 AND i.organization_id=$2`,
+    [itinerary_id, organization_id],
+  );
+  if (!rows[0]) return null;
+
+  const destinations = await db.query(
+    `SELECT d.id,d.title,d.state,d.country,d.description,d.cover_image_link,
+            relation.visit_order
+     FROM itinerary_destinations relation
+     JOIN destinations d ON d.id=relation.destination_id
+       AND d.organization_id=$2
+     WHERE relation.itinerary_id=$1 ORDER BY relation.visit_order`,
+    [itinerary_id, organization_id],
+  );
+  const days = await db.query(
+    `SELECT day_number,title,description,starting_point,ending_point,
+            distance_km,travel_duration
+     FROM itinerary_days WHERE itinerary_id=$1 ORDER BY day_number`,
+    [itinerary_id],
+  );
+  return {
+    itinerary: rows[0],
+    destinations: destinations.rows,
+    itinerary_days: days.rows,
+    policies: rows[0].policies || [],
+    terms: rows[0].terms || [],
+    hotels: [],
+    transport: null,
+  };
+};
+
 export const get_itinerary_pdf_snapshot = async (db, snapshot) => {
   const { organization, quary } = snapshot;
+
+  if (quary.itinerary_snapshot) {
+    const saved_itinerary =
+      typeof quary.itinerary_snapshot === "string"
+        ? JSON.parse(quary.itinerary_snapshot)
+        : quary.itinerary_snapshot;
+    const query_destination_ids = quary.destinations
+      .map((destination) => destination.id.toLowerCase())
+      .sort();
+    const itinerary_destination_ids = (saved_itinerary.destinations || [])
+      .map((destination) => destination.id.toLowerCase())
+      .sort();
+    if (
+      !query_destination_ids.length ||
+      query_destination_ids.length !== itinerary_destination_ids.length ||
+      query_destination_ids.some(
+        (destination_id, index) =>
+          destination_id !== itinerary_destination_ids[index],
+      )
+    ) {
+      return { available: false, reason: "destination_mismatch" };
+    }
+    return { available: true, data: { ...snapshot, ...saved_itinerary } };
+  }
 
   if (!quary.itinerary_id) {
     return { available: false, reason: "not_assigned" };

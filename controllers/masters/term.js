@@ -113,8 +113,9 @@ export const list_terms = async (req, res) => {
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
        WHERE t.organization_id = $1
+         AND ($2::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id = $2)
        ORDER BY t.created_at DESC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -153,8 +154,9 @@ export const get_term = async (req, res) => {
        FROM active_terms t
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
-       WHERE t.id = $1 AND t.organization_id = $2`,
-      [id, organization_id],
+       WHERE t.id = $1 AND t.organization_id = $2
+         AND ($3::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -184,9 +186,10 @@ export const list_active_terms = async (req, res) => {
       `SELECT id, branch_id, title, slug, description
        FROM active_terms
        WHERE organization_id = $1
+         AND ($2::uuid IS NULL OR branch_id IS NULL OR branch_id = $2)
        AND status = 'active'
        ORDER BY title ASC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -207,6 +210,11 @@ export const update_term = async (req, res) => {
   const { title, description } = req.body;
 
   const organization_id = req.user.organization_id;
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     if (
@@ -255,8 +263,9 @@ export const update_term = async (req, res) => {
     const term = await pool.query(
       `SELECT id, title, slug, branch_id
        FROM active_terms
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id = $3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!term.rowCount) {
@@ -307,6 +316,7 @@ export const update_term = async (req, res) => {
          description = $4,
          updated_at = NOW()
        WHERE id = $5 AND organization_id = $6
+         AND ($7::uuid IS NULL OR branch_id = $7)
        RETURNING *`,
       [
         branch_id || null,
@@ -315,6 +325,7 @@ export const update_term = async (req, res) => {
         description.trim(),
         id,
         organization_id,
+        req.user.branch_id,
       ],
     );
 
@@ -367,8 +378,9 @@ export const update_term_status = async (req, res) => {
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id = $4)
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {

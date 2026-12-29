@@ -148,6 +148,7 @@ export async function changeRole(req, res) {
   const result = await pool.query(
     `UPDATE users SET role_id = $1, updated_at = now()
      WHERE id = $2 AND organization_id = $3 AND id <> $4
+     AND ($6::uuid IS NULL OR branch_id = $6)
      AND ($5 OR role_id NOT IN (SELECT id FROM user_roles WHERE lower(name) = 'admin'))
      RETURNING id`,
     [
@@ -156,6 +157,7 @@ export async function changeRole(req, res) {
       req.user.organization_id,
       req.user.id,
       isAdmin(req.user),
+      req.user.branch_id,
     ],
   );
   if (!result.rowCount)

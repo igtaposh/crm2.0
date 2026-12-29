@@ -29,8 +29,9 @@ import paymentRoutes from "./routes/billings/payment.js";
 import branchRoutes from "./routes/branches/branch.js";
 import bookingRoutes from "./routes/quaries/bookings.js";
 import { whatsapp_webhook } from "./controllers/quaries/whatsapp_webhook.js";
-import { mirror_email } from "./utils/whatsapp_worker.js";
+import { start_whatsapp_worker } from "./utils/whatsapp_worker.js";
 import quaryRoutes from "./routes/quaries/quary.js";
+import whatsappRoutes from "./routes/whatsapp.js";
 
 const app = express();
 
@@ -130,6 +131,7 @@ app.use("/api/day", dayRoutes);
 app.use("/api/itinerary", itineraryRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/quary", quaryRoutes);
+app.use("/api/whatsapp", whatsappRoutes);
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
@@ -151,7 +153,7 @@ const start_server = async () => {
 
     await initializeDatabase();
     start_email_worker();
-    mirror_email();
+    start_whatsapp_worker();
     start_image_cleanup();
 
     app.listen(PORT, () => {

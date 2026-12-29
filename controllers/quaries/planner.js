@@ -10,7 +10,7 @@ export async function getPlanner(req, res) {
     (p) => p.module === "quaries" && p.action === "read",
   );
   const result = await pool.query(
-    `SELECT q.id,q.quary_no,q.branch_id,q.itinerary_id,q.status,q.payment_status,
+    `SELECT q.id,q.quary_no,q.branch_id,q.itinerary_id,q.itinerary_snapshot,q.status,q.payment_status,
             q.date_from::text,q.date_to::text,CURRENT_DATE::text AS today,
             q.adults,q.childs,q.currency,
             q.date_to - q.date_from + 1 AS total_days,
@@ -95,11 +95,12 @@ export async function getPlanner(req, res) {
       `SELECT i.id,i.name,(SELECT count(*)::int FROM itinerary_days WHERE itinerary_id=i.id) AS total_days
      FROM active_itineraries i
      WHERE i.organization_id=$1 AND i.branch_id IS NOT DISTINCT FROM $2::uuid
+       AND i.user_id=$5
        AND i.status='active' AND lower(i.currency)=lower($4)
        AND ARRAY(SELECT destination_id FROM itinerary_destinations WHERE itinerary_id=i.id ORDER BY destination_id)
          = ARRAY(SELECT unnest($3::uuid[]) ORDER BY 1)
      ORDER BY i.name`,
-      params,
+      [...params, req.user.id],
     )
   ).rows;
   res.json({

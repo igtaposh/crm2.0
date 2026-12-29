@@ -1,19 +1,11 @@
 import pool from "../../config/db.js";
 import { randomBytes, createHash } from "node:crypto";
 import { public_url, queue_message } from "../../utils/whatsapp.js";
-import { queue_email_job } from "../../utils/email_jobs.js";
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 const hash = (token) => {
   return createHash("sha256").update(token).digest("hex");
-};
-
-const escape_html = (value) => {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
 };
 
 // ==========================================
@@ -91,8 +83,8 @@ async function context(db, req, lock = false) {
     booking_error = "This query is no longer available.";
   } else if (client.deleted_at !== null) {
     booking_error = "This client is no longer available.";
-  } else if (["completed", "cancelled"].includes(quary.status)) {
-    booking_error = `This query is ${quary.status}. Bookings require an open query.`;
+  } else if (quary.status === "cancelled") {
+    booking_error = "This query is cancelled. Bookings cannot be added.";
   } else if (quary.itinerary_id === null) {
     booking_error = "Assign an itinerary to this query before booking.";
   } else if (!itinerary) {
@@ -191,13 +183,11 @@ async function context(db, req, lock = false) {
         transport.vehicle_type,
         transport.vehicle_number,
         transport.phone,
-        coverage.destination_names,
         operator.name AS operator,
         operator.phone AS operator_phone,
         transport.id = $3 AS attached
 
      FROM active_transports transport
-     LEFT JOIN transport_coverage coverage ON coverage.transport_id=transport.id
 
      JOIN active_transport_operators operator
        ON operator.id = transport.operator
@@ -218,17 +208,11 @@ async function context(db, req, lock = false) {
        AND transport.status = 'active'
        AND operator.status = 'active'
 
-       AND (
-         transport.id = $3
-         OR coverage.destination_ids && $4::uuid[]
-       )
-
      ORDER BY attached DESC, transport.vehicle_name`,
     [
       quary.organization_id,
       quary.branch_id,
       booking_context.transport,
-      destination_ids,
     ],
   );
 
@@ -450,6 +434,8 @@ export async function create_booking(req, res) {
     request_id,
     notes = "",
     requirements,
+    pickup_location,
+    drop_location,
   } = req.body;
 
   const access = message_access(req.user);
@@ -491,6 +477,15 @@ export async function create_booking(req, res) {
     typeof notes !== "string" ||
     notes.length > 180 ||
     notes.includes("\0") ||
+    (!is_hotel &&
+      (typeof pickup_location !== "string" ||
+        !pickup_location.trim() ||
+        pickup_location.trim().length > 150 ||
+        pickup_location.includes("\0") ||
+        typeof drop_location !== "string" ||
+        !drop_location.trim() ||
+        drop_location.trim().length > 150 ||
+        drop_location.includes("\0"))) ||
     (is_hotel && !["EP", "CP", "MAP", "AP"].includes(req.body.meal_type))
   ) {
     return res.status(400).json({
@@ -559,10 +554,10 @@ export async function create_booking(req, res) {
       `${booking_context.adults} adults, ` +
       `${booking_context.childs} children (${pax} pax)`;
 
-    let destination;
+    let destination = null;
     let travel;
 
-    // Prepare destination and travel details
+    // Prepare hotel stay or transport route details
     if (is_hotel) {
       const hotel_destination = booking_context.destinations.find(
         (item) => item.id === resource.destination_id,
@@ -574,8 +569,9 @@ export async function create_booking(req, res) {
         `${destination} • ${start_date} to ${end_date} ` +
         `• ${days} days / ${nights} nights`;
     } else {
-      destination = resource.destination_names || "";
-      travel = [destination, start_date].filter(Boolean).join(" • ");
+      travel =
+        `Pickup: ${pickup_location.trim()} • ` +
+        `Drop: ${drop_location.trim()} • ${start_date}`;
     }
 
     // Prepare booking details
@@ -586,7 +582,7 @@ export async function create_booking(req, res) {
       pax,
       guests,
       resource,
-      destination,
+      ...(is_hotel ? { destination } : {}),
       start_date,
       end_date,
       travel,
@@ -600,6 +596,9 @@ export async function create_booking(req, res) {
       details.meal_type = req.body.meal_type;
       details.days = days;
       details.nights = nights;
+    } else {
+      details.pickup_location = pickup_location.trim();
+      details.drop_location = drop_location.trim();
     }
 
     // Generate secure booking response token
@@ -966,7 +965,7 @@ export async function resend_message(req, res) {
     // Additional validation for booking requests
     if (is_booking_request) {
       // Check quary status
-      if (["cancelled", "completed"].includes(quary.status)) {
+      if (quary.status === "cancelled") {
         await db.query("ROLLBACK");
 
         return res.status(409).json({
@@ -1246,7 +1245,7 @@ export async function supplier_response(req, res) {
          AND booking.expires_at > NOW()
          AND booking.status IN ('pending', 'sent')
          AND quary.itinerary_id = booking.itinerary_id
-         AND quary.status NOT IN ('completed', 'cancelled')
+         AND quary.status <> 'cancelled'
 
        FOR UPDATE OF booking, quary`,
       [hash(token)],
@@ -1535,83 +1534,6 @@ export async function supplier_response(req, res) {
         response.registration = registration;
       }
 
-      // Common WhatsApp template parameters
-      const params = [booking.quary_no, details.client];
-
-      // Hotel confirmation message
-      if (is_hotel) {
-        const room_details = [
-          details.category,
-          details.requirements,
-          details.meal_type,
-        ].join(" • ");
-
-        params.push(
-          details.resource.name,
-          details.travel,
-          details.guests,
-          room_details,
-          rooms,
-          remarks,
-        );
-      }
-
-      // Transport confirmation message
-      else {
-        const vehicle_details =
-          `${details.resource.name} • ` +
-          `${details.resource.vehicle_type} • ` +
-          `${registration}`;
-
-        const driver_details = `${driver} • ${phone}`;
-
-        const seat_details = `${details.category} • ${details.requirements}`;
-
-        params.push(
-          details.travel,
-          details.guests,
-          vehicle_details,
-          driver_details,
-          seat_details,
-          remarks,
-        );
-      }
-
-      // Queue client WhatsApp confirmation
-      const content = await queue_message(
-        db,
-        {
-          ...booking,
-          booking_id: booking.id,
-        },
-        `${booking.kind}_confirmation`,
-        details.client,
-        booking.phone,
-        params,
-        `${booking.id}:confirmation`,
-      );
-
-      // Prepare confirmation email subject
-      const booking_type = is_hotel ? "Hotel" : "Transport";
-
-      const subject = `${booking_type} confirmed • ${booking.quary_no}`;
-
-      // Prepare confirmation email content
-      const html =
-        "<p>" + escape_html(content).replaceAll("\n", "<br>") + "</p>";
-
-      // Queue confirmation email
-      await queue_email_job(db, {
-        organization_id: booking.organization_id,
-        quary_id: booking.quary_id,
-        email_type: "booking_confirmation",
-        idempotency_key: `booking:${booking.id}`,
-        recipient: booking.email,
-        payload: {
-          subject,
-          html,
-        },
-      });
     }
 
     // Update booking status and invalidate token

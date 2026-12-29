@@ -14,7 +14,7 @@ export const templates = {
   transport_confirmation:
     "*Transport confirmed • {{1}}*\nDear {{2}}, your ride is confirmed.\nTravel: {{3}}\nGuests: {{4}}\nVehicle: {{5}}\nDriver: {{6}}\nSeats: {{7}}\nDetails: {{8}}\nSafe travels!",
   quary_acknowledgement:
-    "*Enquiry received • {{1}}*\nDear {{2}}, thank you for contacting {{3}}.\nTrip: {{4}}\nGuests: {{5}}\nContact: {{6}}\nOur team will follow up.",
+    "*Enquiry received • {{1}}*\nDear {{2}}, thank you for your enquiry.\nItinerary: {{3}}\nTravel from: {{4}}\nTravel to: {{5}}\nAdults: {{6}}\nChildren: {{7}}\nOur team will follow up.",
   quary_status:
     "*Trip update • {{1}}*\nDear {{2}}, your trip with {{3}} is {{4}}.\nTrip: {{5}}\nGuests: {{6}}\nContact: {{7}}\nThank you.",
   first_payment:
@@ -24,6 +24,18 @@ export const templates = {
   itinerary_followup:
     "*Your itinerary • {{1}}*\nDear {{2}}, here is your itinerary from {{3}}.\nTrip: {{4}}\nGuests: {{5}}\nContact: {{6}}\nPlease see the attached PDF.",
 };
+
+const named_template_parameters = {
+  quary_acknowledgement: [
+    "client",
+    "itinerary",
+    "travelfrom",
+    "travelto",
+    "adults",
+    "children",
+  ],
+};
+
 export function render_message(type, values) {
   const params = values.map(
     (value) =>
@@ -65,7 +77,7 @@ export async function queue_message(
       type,
       content,
       JSON.stringify(params),
-      process.env["AISENSY_" + type.toUpperCase()],
+      process.env["LEMINAI_TEMPLATE_" + type.toUpperCase()],
       key,
       attachment,
     ],
@@ -74,40 +86,158 @@ export async function queue_message(
 }
 
 export async function send_whatsapp(row, request = fetch) {
-  const body = {
-    apiKey: process.env.AISENSY_API_KEY,
-    campaignName: row.campaign_name,
-    destination: "+91" + row.recipient_phone,
-    userName: row.recipient_name,
-    templateParams: row.template_params,
-    source: "CRM",
-  };
-  if (row.attachment)
-    body.media = {
-      url: public_url() + "/api/bookings/document/" + row.media_token,
-      filename: row.attachment,
-    };
-  const response = await request(
-    "https://backend.aisensy.com/campaign/t1/api/v2",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(20000),
-    },
-  );
-  const data = await response.json().catch(() => ({}));
-  if (response.status !== 200 || data?.success === false || data?.error) {
+  const api_key = process.env.LEMINAI_API_KEY;
+  if (!api_key || !row.recipient_phone) {
     return {
       status: "failed",
-      reason:
-        "AiSensy rejected submission (HTTP " +
-        response.status +
-        "). Check campaign, parameters and recipient.",
+      reason: "LeMinAI API key or recipient is not configured.",
+    };
+  }
+
+  const digits = String(row.recipient_phone).replace(/\D/g, "");
+  const to =
+    digits.length === 10
+      ? `91${digits}`
+      : /^[1-9]\d{7,14}$/.test(digits)
+        ? digits
+        : null;
+  if (!to) {
+    return { status: "failed", reason: "Recipient phone number is invalid." };
+  }
+
+  const is_service_message = row.notification_type === "service_message";
+  let endpoint;
+  let body;
+  if (is_service_message) {
+    const message = row.provider_payload?.text?.body;
+    if (row.provider_payload?.type !== "text" || typeof message !== "string") {
+      return {
+        status: "failed",
+        reason: "Queued service message payload is invalid.",
+      };
+    }
+    endpoint = "/api/v1/messages/service";
+    body = { to, type: "text", text: { body: message } };
+  } else {
+    const template_environment_key =
+      "LEMINAI_TEMPLATE_" + row.notification_type.toUpperCase();
+    const template_name =
+      row.campaign_name || process.env[template_environment_key];
+    const template_language = process.env.LEMINAI_TEMPLATE_LANGUAGE;
+    if (!template_name) {
+      return {
+        status: "failed",
+        reason: `${template_environment_key} is not configured.`,
+      };
+    }
+    if (!template_language) {
+      return {
+        status: "failed",
+        reason: "LEMINAI_TEMPLATE_LANGUAGE is not configured.",
+      };
+    }
+    endpoint = "/api/v1/messages/template";
+    const components = [];
+    if (row.attachment) {
+      components.push({
+        type: "header",
+        parameters: [
+          {
+            type: "document",
+            document: {
+              link: `${public_url()}/api/bookings/document/${row.media_token}`,
+              filename: row.attachment,
+            },
+          },
+        ],
+      });
+    }
+    if (Array.isArray(row.template_params) && row.template_params.length) {
+      const parameter_names = named_template_parameters[row.notification_type];
+      const has_named_header = row.notification_type === "quary_acknowledgement";
+      if (has_named_header) {
+        components.push({
+          type: "header",
+          parameters: [
+            {
+              type: "text",
+              parameter_name: "number",
+              text: String(row.template_params[0] ?? ""),
+            },
+          ],
+        });
+      }
+      components.push({
+        type: "body",
+        parameters: row.template_params
+          .slice(has_named_header ? 1 : 0)
+          .map((value, index) => ({
+            type: "text",
+            ...(parameter_names?.[index]
+              ? { parameter_name: parameter_names[index] }
+              : {}),
+            text: String(value ?? ""),
+          })),
+      });
+    }
+    body = {
+      to,
+      template_name,
+      language: template_language,
+      ...(components.length ? { components } : {}),
+    };
+  }
+
+  const base_url = (
+    process.env.LEMINAI_API_URL || "https://app.leminai.com"
+  ).replace(/\/$/, "");
+  const response = await request(`${base_url}${endpoint}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${api_key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.success === false || data?.error) {
+    const provider_error =
+      typeof data?.error === "string"
+        ? data.error
+        : typeof data?.error?.message === "string"
+          ? data.error.message
+          : typeof data?.error?.code === "string"
+            ? data.error.code
+            : typeof data?.errors?.[0]?.message === "string"
+              ? data.errors[0].message
+              : null;
+    const provider_message =
+      typeof data?.message === "string" ? data.message : null;
+    return {
+      status: "failed",
+      retryable:
+        response.ok
+          ? false
+          : response.status === 408 ||
+            response.status === 429 ||
+            response.status >= 500,
+      reason: provider_error
+        ? provider_message && provider_message !== provider_error
+          ? `${provider_message} (${provider_error})`
+          : provider_error
+        : provider_message ||
+          `LeMinAI rejected the message (HTTP ${response.status}).`,
     };
   }
   return {
     status: "sent",
-    id: data?.message_id || data?.messages?.[0]?.id || null,
+    id:
+      data?.data?.message_id ||
+      data?.data?.wamid ||
+      data?.message_id ||
+      data?.wamid ||
+      data?.messages?.[0]?.id ||
+      null,
   };
 }

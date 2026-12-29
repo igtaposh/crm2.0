@@ -42,8 +42,9 @@ export async function queryOptions(req, res) {
   ).rows;
   data.itinerary_id = (
     await pool.query(
-      `SELECT id, name FROM active_itineraries ${scope} ORDER BY name`,
-      params,
+      `SELECT id, name FROM active_itineraries ${scope}
+       AND user_id = $3 ORDER BY name`,
+      [...params, req.user.id],
     )
   ).rows;
   res.json({ success: true, data });

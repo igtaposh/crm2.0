@@ -24,6 +24,8 @@ async function readItineraries(
   organizationId,
   id = null,
   destinationId = null,
+  user_id = null,
+  branch_id = null,
 ) {
   const result = await db.query(
     `SELECT ${fields}, b.branch_name,
@@ -40,16 +42,25 @@ async function readItineraries(
      LEFT JOIN users u ON u.id=i.user_id AND u.organization_id=i.organization_id
      JOIN itinerary_documents docs ON docs.itinerary_id=i.id
      WHERE i.organization_id=$1 AND ($2::uuid IS NULL OR i.id=$2)
+       AND ($4::uuid IS NULL OR i.user_id=$4)
+       AND ($5::uuid IS NULL OR i.branch_id=$5)
        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM itinerary_destinations
          WHERE itinerary_id=i.id AND destination_id=$3))
      ORDER BY i.created_at DESC`,
-    [organizationId, id, destinationId],
+    [organizationId, id, destinationId, user_id, branch_id],
   );
   return result.rows;
 }
 
 export async function list_itineraries(req, res) {
-  const data = await readItineraries(pool, req.user.organization_id);
+  const data = await readItineraries(
+    pool,
+    req.user.organization_id,
+    null,
+    null,
+    req.user.id,
+    req.user.branch_id,
+  );
   res.json({ success: true, data });
 }
 
@@ -61,6 +72,8 @@ export async function list_itineraries_by_destination(req, res) {
     req.user.organization_id,
     null,
     req.params.id,
+    req.user.id,
+    req.user.branch_id,
   );
   res.json({ success: true, data });
 }
@@ -69,7 +82,14 @@ export async function get_itinerary(req, res) {
   if (!validId(req.params.id))
     return res.status(400).json({ message: "Invalid itinerary." });
   const org = req.user.organization_id;
-  const [itinerary] = await readItineraries(pool, org, req.params.id);
+  const [itinerary] = await readItineraries(
+    pool,
+    org,
+    req.params.id,
+    null,
+    req.user.id,
+    req.user.branch_id,
+  );
   if (!itinerary)
     return res.status(404).json({ message: "Itinerary not found." });
   const days = await pool.query(
@@ -116,9 +136,9 @@ export async function update_itinerary_price(req, res) {
   const result = await pool.query(
     `UPDATE active_itineraries
      SET base_price=$1, updated_at=now()
-     WHERE id=$2 AND organization_id=$3
+     WHERE id=$2 AND organization_id=$3 AND user_id=$4
      RETURNING id, base_price, currency`,
-    [base_price, id, organization_id],
+    [base_price, id, organization_id, req.user.id],
   );
   if (!result.rowCount)
     return res.status(404).json({ message: "Itinerary not found." });
@@ -185,8 +205,10 @@ async function saveItinerary(req, res, id) {
     let current;
     if (id) {
       const result = await db.query(
-        "SELECT name,slug,branch_id FROM active_itineraries WHERE id=$1 AND organization_id=$2 FOR UPDATE",
-        [id, organization_id],
+        `SELECT name,slug,branch_id FROM active_itineraries
+         WHERE id=$1 AND organization_id=$2 AND user_id=$3
+           AND branch_id IS NOT DISTINCT FROM $4::uuid FOR UPDATE`,
+        [id, organization_id, req.user.id, req.user.branch_id],
       );
       current = result.rows[0];
       if (!current) throw new ImageError(404, "Itinerary not found.");
@@ -300,9 +322,9 @@ export const update_itinerary_status = async (req, res) => {
       `UPDATE active_itineraries SET
          status = $1,
          updated_at = NOW()
-       WHERE id = $2 AND organization_id = $3
+       WHERE id = $2 AND organization_id = $3 AND user_id = $4
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.id],
     );
 
     if (!result.rowCount) {
@@ -330,9 +352,9 @@ export const delete_itinerary = async (req, res) => {
     const result = await pool.query(
       `UPDATE itineraries SET deleted_at = NOW()
        WHERE deleted_at IS NULL AND id = $1 AND organization_id = $2
-       AND ($3::uuid IS NULL OR branch_id = $3)
+       AND branch_id IS NOT DISTINCT FROM $3::uuid AND user_id = $4
        RETURNING *`,
-      [id, req.user.organization_id, req.user.branch_id],
+      [id, req.user.organization_id, req.user.branch_id, req.user.id],
     );
     if (!result.rowCount) {
       return res

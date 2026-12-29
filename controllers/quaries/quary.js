@@ -4,9 +4,26 @@ import { randomUUID } from "node:crypto";
 import { queue_email_job } from "../../utils/email_jobs.js";
 import {
   get_itinerary_pdf_snapshot,
+  get_itinerary_data_snapshot,
   get_quary_email_snapshot,
 } from "../../utils/customer_email_data.js";
 import { generate_receipt_no } from "../../utils/random_number.js";
+
+const queue_quary_acknowledgement = async (db, organization_id, quary_id) => {
+  const snapshot = await get_quary_email_snapshot(
+    db,
+    organization_id,
+    quary_id,
+  );
+  await queue_email_job(db, {
+    organization_id,
+    quary_id,
+    email_type: "quary_acknowledgement",
+    idempotency_key: `quary:${quary_id}:acknowledgement`,
+    recipient: snapshot.client.email,
+    payload: { snapshot },
+  });
+};
 
 export const create_quary = async (req, res) => {
   const {
@@ -217,9 +234,10 @@ export const create_quary = async (req, res) => {
       `SELECT id FROM active_clients
        WHERE id = $1
        AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id = $3)
        AND status = 'active'
        FOR SHARE`,
-      [client, organization_id],
+      [client, organization_id, branch_id],
     );
 
     if (!client_details.rowCount) {
@@ -237,9 +255,11 @@ export const create_quary = async (req, res) => {
         `SELECT id FROM active_itineraries
          WHERE id = $1
          AND organization_id = $2
+         AND user_id = $3
+         AND branch_id IS NOT DISTINCT FROM $4::uuid
          AND status = 'active'
          FOR SHARE`,
-        [itinerary_id, organization_id],
+        [itinerary_id, organization_id, req.user.id, branch_id],
       );
 
       if (!itinerary.rowCount) {
@@ -256,9 +276,10 @@ export const create_quary = async (req, res) => {
     if (assigned_to) {
       const user = await db.query(
         `SELECT id FROM users
-         WHERE id = $1 AND organization_id = $2
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id = $3)
          FOR SHARE`,
-        [assigned_to, organization_id],
+      [assigned_to, organization_id, branch_id],
       );
 
       if (!user.rowCount) {
@@ -275,10 +296,11 @@ export const create_quary = async (req, res) => {
     const destinations = await db.query(
       `SELECT id FROM active_destinations
        WHERE organization_id = $1
+       AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id = $3)
        AND id = ANY($2::uuid[])
        AND status = 'active'
        FOR SHARE`,
-      [organization_id, unique_destinations],
+      [organization_id, unique_destinations, branch_id],
     );
 
     if (destinations.rowCount !== unique_destinations.length) {
@@ -349,19 +371,7 @@ export const create_quary = async (req, res) => {
       );
     }
 
-    const email_snapshot = await get_quary_email_snapshot(
-      db,
-      organization_id,
-      quary_id,
-    );
-    await queue_email_job(db, {
-      organization_id,
-      quary_id,
-      email_type: "quary_acknowledgement",
-      idempotency_key: `quary:${quary_id}:acknowledgement`,
-      recipient: email_snapshot.client.email,
-      payload: { snapshot: email_snapshot },
-    });
+    await queue_quary_acknowledgement(db, organization_id, quary_id);
 
     await db.query("COMMIT");
 
@@ -422,7 +432,7 @@ export const list_quaries = async (req, res) => {
          AND i.organization_id = q.organization_id
        WHERE q.organization_id = $1
        AND (q.deleted_at IS NOT NULL) = $2
-       AND (NOT $2 OR $3::uuid IS NULL OR q.branch_id = $3)
+       AND ($3::uuid IS NULL OR q.branch_id IS NOT DISTINCT FROM $3::uuid)
        ORDER BY q.created_at DESC`,
       [organization_id, archived, req.user.branch_id],
     );
@@ -440,7 +450,7 @@ export const list_quaries = async (req, res) => {
          AND d.organization_id = q.organization_id
        WHERE q.organization_id = $1
        AND (q.deleted_at IS NOT NULL) = $2
-       AND (NOT $2 OR $3::uuid IS NULL OR q.branch_id = $3)`,
+       AND ($3::uuid IS NULL OR q.branch_id IS NOT DISTINCT FROM $3::uuid)`,
       [organization_id, archived, req.user.branch_id],
     );
 
@@ -494,8 +504,9 @@ export const get_quary = async (req, res) => {
          AND u.organization_id = q.organization_id
        LEFT JOIN users created_user ON created_user.id = q.creator_id
          AND created_user.organization_id = q.organization_id
-       WHERE q.id = $1 AND q.organization_id = $2`,
-      [id, organization_id],
+       WHERE q.id = $1 AND q.organization_id = $2
+         AND ($3::uuid IS NULL OR q.branch_id IS NOT DISTINCT FROM $3::uuid)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -509,31 +520,38 @@ export const get_quary = async (req, res) => {
 
     const client = await pool.query(
       `SELECT * FROM clients
-       WHERE id = $1 AND organization_id = $2`,
-      [quary.client, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)`,
+      [quary.client, organization_id, req.user.branch_id],
     );
 
-    const itinerary = await pool.query(
-      `SELECT id, name, (SELECT policies FROM itinerary_documents WHERE itinerary_id=$1) AS policies, (SELECT terms FROM itinerary_documents WHERE itinerary_id=$1) AS terms, notes, currency, base_price, cover_image_link, images_link, inclusions, exclusions FROM itineraries
-       WHERE id = $1 AND organization_id = $2`,
-      [quary.itinerary_id, organization_id],
-    );
+    const itinerary = quary.itinerary_snapshot
+      ? { rows: [quary.itinerary_snapshot] }
+      : await pool.query(
+          `SELECT id, name, (SELECT policies FROM itinerary_documents WHERE itinerary_id=$1) AS policies, (SELECT terms FROM itinerary_documents WHERE itinerary_id=$1) AS terms, notes, currency, base_price, cover_image_link, images_link, inclusions, exclusions FROM itineraries
+           WHERE id = $1 AND organization_id = $2`,
+          [quary.itinerary_id, organization_id],
+        );
     let itinerary_data = itinerary.rows[0] || null;
 
     if (itinerary_data) {
-      const itinerary_destinations = await pool.query(
-        `SELECT relationship.visit_order, d.*
-         FROM itinerary_destinations relationship
-         JOIN destinations d ON d.id = relationship.destination_id
-           AND d.organization_id = $2
-         WHERE relationship.itinerary_id = $1
-         ORDER BY relationship.visit_order`,
-        [itinerary_data.id, organization_id],
-      );
-      itinerary_data = {
-        ...itinerary_data,
-        destinations: itinerary_destinations.rows,
-      };
+      if (itinerary_data.itinerary && itinerary_data.destinations) {
+        itinerary_data = { ...itinerary_data.itinerary, ...itinerary_data };
+      } else {
+        const itinerary_destinations = await pool.query(
+          `SELECT relationship.visit_order, d.*
+           FROM itinerary_destinations relationship
+           JOIN destinations d ON d.id = relationship.destination_id
+             AND d.organization_id = $2
+           WHERE relationship.itinerary_id = $1
+           ORDER BY relationship.visit_order`,
+          [itinerary_data.id, organization_id],
+        );
+        itinerary_data = {
+          ...itinerary_data,
+          destinations: itinerary_destinations.rows,
+        };
+      }
     }
 
     const destinations = await pool.query(
@@ -583,8 +601,9 @@ export const list_my_quaries = async (req, res) => {
          AND i.organization_id = q.organization_id
        WHERE q.organization_id = $1
        AND q.assigned_to = $2
+       AND ($3::uuid IS NULL OR q.branch_id IS NOT DISTINCT FROM $3::uuid)
        ORDER BY q.created_at DESC`,
-      [organization_id, user_id],
+      [organization_id, user_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -628,8 +647,9 @@ export const list_client_quaries = async (req, res) => {
          AND u.organization_id = q.organization_id
        WHERE q.organization_id = $1
        AND q.client = $2
+       AND ($3::uuid IS NULL OR q.branch_id IS NOT DISTINCT FROM $3::uuid)
        ORDER BY q.created_at DESC`,
-      [organization_id, client_id],
+      [organization_id, client_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -785,8 +805,9 @@ export const update_quary = async (req, res) => {
       `SELECT id, status, itinerary_id
        FROM active_quaries
        WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $3::uuid)
        FOR UPDATE`,
-      [id, organization_id],
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!quary.rowCount) {
@@ -944,8 +965,9 @@ export const assign_quary = async (req, res) => {
     if (assigned_to) {
       const user = await pool.query(
         `SELECT id FROM users
-         WHERE id = $1 AND organization_id = $2`,
-        [assigned_to, organization_id],
+         WHERE id = $1 AND organization_id = $2
+           AND ($3::uuid IS NULL OR branch_id = $3)`,
+        [assigned_to, organization_id, req.user.branch_id],
       );
 
       if (!user.rowCount) {
@@ -961,11 +983,12 @@ export const assign_quary = async (req, res) => {
          assigned_to = $1,
          deleted_user_name = NULL,
          updated_at = NOW()
-       WHERE id = $2
-       AND organization_id = $3
+       WHERE id = $3
+       AND organization_id = $4
+       AND ($5::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $5::uuid)
        AND status IN ('pending', 'draft', 'confirmed', 'ongoing')
        RETURNING *`,
-      [assigned_to, id, organization_id],
+      [assigned_to, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -1024,9 +1047,11 @@ export const assign_quary_itinerary = async (req, res) => {
 
     const quary = await db.query(
       `SELECT id,organization_id,branch_id,currency FROM active_quaries
-       WHERE id = $1 AND organization_id = $2 AND status IN ('pending', 'draft')
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $3::uuid)
+         AND status IN ('pending', 'draft')
        FOR UPDATE`,
-      [id, organization_id],
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!quary.rowCount) {
@@ -1042,9 +1067,11 @@ export const assign_quary_itinerary = async (req, res) => {
         `SELECT id FROM active_itineraries
          WHERE id = $1
          AND organization_id = $2
+         AND user_id = $3
+         AND branch_id IS NOT DISTINCT FROM $4::uuid
          AND status = 'active'
          FOR SHARE`,
-        [itinerary_id, organization_id],
+        [itinerary_id, organization_id, req.user.id, quary.rows[0].branch_id],
       );
 
       if (!itinerary.rowCount) {
@@ -1063,15 +1090,53 @@ export const assign_quary_itinerary = async (req, res) => {
       });
     }
 
+    const itinerary_snapshot = itinerary_id
+      ? await get_itinerary_data_snapshot(db, organization_id, itinerary_id)
+      : null;
+    if (itinerary_snapshot) {
+      const query_destinations = await db.query(
+        `SELECT destination_id FROM quary_destinations
+         WHERE quary_id=$1 ORDER BY visit_order`,
+        [id],
+      );
+      const query_destination_ids = query_destinations.rows
+        .map((row) => row.destination_id.toLowerCase())
+        .sort();
+      const itinerary_destination_ids = itinerary_snapshot.destinations
+        .map((destination) => destination.id.toLowerCase())
+        .sort();
+      if (
+        query_destination_ids.length !== itinerary_destination_ids.length ||
+        query_destination_ids.some(
+          (destination_id, index) =>
+            destination_id !== itinerary_destination_ids[index],
+        )
+      ) {
+        await db.query("ROLLBACK");
+        return res.status(400).json({
+          success: false,
+          message: "Selected itinerary destinations must match the query destinations.",
+        });
+      }
+    }
+
     const result = await db.query(
       `UPDATE active_quaries SET
          itinerary_id = $1,
+         itinerary_snapshot = $2::jsonb,
          updated_at = NOW()
-       WHERE id = $2
-       AND organization_id = $3
+       WHERE id = $3
+       AND organization_id = $4
+       AND ($5::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $5::uuid)
        AND status IN ('pending', 'draft')
        RETURNING *`,
-      [itinerary_id, id, organization_id],
+      [
+        itinerary_id,
+        itinerary_snapshot ? JSON.stringify(itinerary_snapshot) : null,
+        id,
+        organization_id,
+        req.user.branch_id,
+      ],
     );
 
     if (!result.rowCount) {
@@ -1083,6 +1148,8 @@ export const assign_quary_itinerary = async (req, res) => {
     }
 
     if (itinerary_id) {
+      await queue_quary_acknowledgement(db, organization_id, id);
+
       const waiting_job = await db.query(
         `SELECT id, payload
          FROM email_jobs
@@ -1360,8 +1427,9 @@ export const update_quary_status = async (req, res) => {
     const current = await db.query(
       `SELECT * FROM active_quaries
        WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $3::uuid)
        FOR UPDATE`,
-      [id, organization_id],
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!current.rowCount) {
@@ -1373,12 +1441,20 @@ export const update_quary_status = async (req, res) => {
     }
 
     let quary = current.rows[0];
+    if (status === "confirmed" && !quary.itinerary_id) {
+      await db.query("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        message: "Assign an itinerary before confirming this query.",
+      });
+    }
     if (quary.status !== status) {
       const result = await db.query(
         `UPDATE active_quaries SET status = $1, updated_at = NOW()
          WHERE id = $2 AND organization_id = $3
+           AND ($4::uuid IS NULL OR branch_id IS NOT DISTINCT FROM $4::uuid)
          RETURNING *`,
-        [status, id, organization_id],
+        [status, id, organization_id, req.user.branch_id],
       );
       quary = result.rows[0];
 

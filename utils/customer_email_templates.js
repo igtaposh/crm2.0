@@ -110,6 +110,7 @@ const duration_text = (quary) => {
 
 export const create_quary_acknowledgement_email = (snapshot) => {
   const { organization, branch, client, representative, quary } = snapshot;
+  const company_name = branch?.branch_name || organization.name;
   const destinations = quary.destinations.map(
     (destination) => destination.title,
   );
@@ -161,14 +162,14 @@ export const create_quary_acknowledgement_email = (snapshot) => {
     }
     <p style="margin:22px 0 0;font-size:14px;line-height:1.7;color:#526574;">We appreciate the opportunity to help plan your journey.</p>`;
   const footer = `
-    <strong style="color:#203746;">${escape_html(organization.name)}</strong>
+    <strong style="color:#203746;">${escape_html(company_name)}</strong>
     ${branch?.branch_name ? `<br>${escape_html(branch.branch_name)}` : ""}
     ${contact_line(organization, branch) ? `<br>${contact_line(organization, branch)}` : ""}`;
 
   return {
     subject,
     html: shell({
-      organization_name: organization.name,
+      organization_name: company_name,
       title: "We've received your travel enquiry",
       content,
       footer,
@@ -181,6 +182,7 @@ export const create_payment_email = (
   { first_payment = false, itinerary_attached = false } = {},
 ) => {
   const { organization, branch, client, quary, payment, invoice } = snapshot;
+  const company_name = branch?.branch_name || organization.name;
   const currency = payment.currency || quary.currency;
   const subject = first_payment
     ? `Payment Received & Travel Itinerary | ${quary.quary_no}`
@@ -195,7 +197,7 @@ export const create_payment_email = (
       : "Please find your payment receipt attached to this email.";
   const content = `
     <p style="margin:0 0 14px;font-size:16px;line-height:1.7;">Dear ${escape_html(client.name)},</p>
-    <p style="margin:0 0 14px;font-size:14px;line-height:1.7;color:#526574;">Greetings from ${escape_html(organization.name)}!</p>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.7;color:#526574;">Greetings from ${escape_html(company_name)}!</p>
     <p style="margin:0 0 14px;font-size:14px;line-height:1.7;color:#526574;">${escape_html(introduction)}</p>
     <p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#526574;">${escape_html(attachment_text)} These documents contain your travel and payment information. Any accommodation or transportation arrangements awaiting supplier confirmation remain provisional; our team will notify you once they are finalized.</p>
     <h2 style="margin:22px 0 8px;font-size:16px;color:#123b4b;">Travel and payment summary</h2>
@@ -215,14 +217,14 @@ export const create_payment_email = (
     </table>
     <p style="margin:22px 0 0;font-size:14px;line-height:1.7;color:#526574;">We look forward to making your journey comfortable and memorable.</p>`;
   const footer = `
-    <strong style="color:#203746;">${escape_html(organization.name)}</strong>
+    <strong style="color:#203746;">${escape_html(company_name)}</strong>
     ${branch?.branch_name ? `<br>${escape_html(branch.branch_name)}` : ""}
     ${contact_line(organization, branch) ? `<br>${contact_line(organization, branch)}` : ""}`;
 
   return {
     subject,
     html: shell({
-      organization_name: organization.name,
+      organization_name: company_name,
       title: first_payment ? "Payment received" : "Payment acknowledgement",
       content,
       footer,
@@ -232,20 +234,21 @@ export const create_payment_email = (
 
 export const create_itinerary_followup_email = (snapshot) => {
   const { organization, branch, client, quary } = snapshot;
+  const company_name = branch?.branch_name || organization.name;
   const subject = `Your Travel Itinerary | ${quary.quary_no}`;
   const content = `
     <p style="margin:0 0 14px;font-size:16px;line-height:1.7;">Dear ${escape_html(client.name)},</p>
     <p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#526574;">Your travel itinerary is now ready. Please find the itinerary attached. Any accommodation or transportation arrangements awaiting supplier confirmation remain provisional; our team will notify you once they are finalized.</p>
     <p style="margin:0;font-size:14px;line-height:1.7;color:#526574;">Enquiry reference: <strong>${escape_html(quary.quary_no)}</strong></p>`;
   const footer = `
-    <strong style="color:#203746;">${escape_html(organization.name)}</strong>
+    <strong style="color:#203746;">${escape_html(company_name)}</strong>
     ${branch?.branch_name ? `<br>${escape_html(branch.branch_name)}` : ""}
     ${contact_line(organization, branch) ? `<br>${contact_line(organization, branch)}` : ""}`;
 
   return {
     subject,
     html: shell({
-      organization_name: organization.name,
+      organization_name: company_name,
       title: "Your travel itinerary is ready",
       content,
       footer,
@@ -255,6 +258,7 @@ export const create_itinerary_followup_email = (snapshot) => {
 
 export const create_quary_status_email = (snapshot) => {
   const { organization, branch, client, quary } = snapshot;
+  const company_name = branch?.branch_name || organization.name;
   let title;
   let message;
 
@@ -286,7 +290,7 @@ export const create_quary_status_email = (snapshot) => {
   return {
     subject: `${title} | ${quary.quary_no}`,
     html: shell({
-      organization_name: organization.name,
+      organization_name: company_name,
       title,
       content,
       footer: contact_line(organization, branch),

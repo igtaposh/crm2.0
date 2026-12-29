@@ -153,10 +153,20 @@ export const mirror_email = async (db = pool) => {
     }
 
     // Common WhatsApp template parameters
-    const params = [quary.quary_no, client.name, organization.name];
+    const company_name = branch.branch_name || organization.name;
+    let params = [quary.quary_no, client.name, company_name];
 
-    // Payment-related WhatsApp messages
-    if (
+    if (notification_type === "quary_acknowledgement") {
+      params = [
+        quary.quary_no,
+        client.name,
+        quary.itinerary_name,
+        date_from,
+        date_to,
+        quary.adults,
+        quary.childs,
+      ];
+    } else if (
       notification_type === "first_payment" ||
       notification_type === "payment_receipt"
     ) {
@@ -221,3 +231,131 @@ export const mirror_email = async (db = pool) => {
 
   return true;
 };
+
+async function claim_whatsapp_message(db) {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE whatsapp_messages
+       SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'generated' END,
+           locked_at = NULL,
+           failure_reason = COALESCE(failure_reason, 'WhatsApp worker lease expired.')
+       WHERE status = 'sending' AND locked_at < NOW() - INTERVAL '10 minutes'`,
+    );
+    const { rows } = await client.query(
+      `WITH next_message AS (
+         SELECT id FROM whatsapp_messages
+         WHERE status = 'generated' AND next_attempt_at <= NOW()
+           AND attempts < max_attempts
+         ORDER BY created_at
+         FOR UPDATE SKIP LOCKED
+         LIMIT 1
+       )
+       UPDATE whatsapp_messages message
+       SET status = 'sending', attempts = message.attempts + 1,
+           locked_at = NOW(), failure_reason = NULL
+       FROM next_message
+       WHERE message.id = next_message.id
+       RETURNING message.*`,
+    );
+    await client.query("COMMIT");
+    return rows[0] || null;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function run_whatsapp_worker_once({
+  db = pool,
+  whatsapp_sender = send_whatsapp,
+} = {}) {
+  let mirrored = false;
+  try {
+    mirrored = await mirror_email(db);
+  } catch (error) {
+    console.error("WhatsApp email mirror failed:", error.message);
+  }
+
+  const message = await claim_whatsapp_message(db);
+  if (!message) return mirrored;
+
+  let result;
+  try {
+    result = await whatsapp_sender(message);
+  } catch (error) {
+    result = {
+      status: "failed",
+      reason: error instanceof Error ? error.message : "WhatsApp send failed.",
+    };
+  }
+
+  const sent = result?.status === "sent";
+  const finished =
+    !sent &&
+    (result?.retryable === false || message.attempts >= message.max_attempts);
+  const failure_reason = sent
+    ? null
+    : result?.reason || "WhatsApp delivery failed.";
+  if (!sent) {
+    console.error(
+      `WhatsApp message ${message.id} (${message.notification_type}) failed:`,
+      failure_reason,
+    );
+  }
+  const retry_seconds = Math.min(300, 15 * 2 ** Math.max(0, message.attempts - 1));
+  await db.query(
+    `UPDATE whatsapp_messages
+     SET status = $1,
+         provider_message_id = COALESCE($2, provider_message_id),
+         sent_at = CASE WHEN $1 = 'sent' THEN NOW() ELSE sent_at END,
+         next_attempt_at = CASE WHEN $1 = 'generated' THEN NOW() + ($3 * INTERVAL '1 second') ELSE next_attempt_at END,
+         locked_at = NULL,
+         failure_reason = $4::text,
+         previous_attempts = CASE WHEN $1 IN ('generated', 'failed')
+           THEN previous_attempts || jsonb_build_array(jsonb_build_object(
+             'attempt', attempts, 'at', NOW(), 'reason', $4::text))
+           ELSE previous_attempts END,
+         updated_at = NOW()
+     WHERE id = $5 AND status = 'sending'`,
+    [
+      sent ? "sent" : finished ? "failed" : "generated",
+      result?.id || null,
+      retry_seconds,
+      failure_reason,
+      message.id,
+    ],
+  );
+
+  if (sent && ["hotel_request", "transport_request"].includes(message.notification_type)) {
+    await db.query(
+      `UPDATE bookings SET status = 'sent', sent_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND status = 'pending'`,
+      [message.booking_id],
+    );
+  }
+  return true;
+}
+
+export function start_whatsapp_worker() {
+  let stopped = false;
+  let timer;
+  const poll = async () => {
+    try {
+      while (await run_whatsapp_worker_once()) {
+        // Process queued notifications without blocking other worker processes.
+      }
+    } catch (error) {
+      console.error("WhatsApp worker failed:", error.message);
+    }
+    if (!stopped) timer = setTimeout(poll, 5000);
+  };
+  void poll();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}

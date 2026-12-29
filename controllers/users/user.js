@@ -667,6 +667,7 @@ export const create_user = async (req, res) => {
     designation,
   } = req.body;
   const organization_id = req.user.organization_id;
+  const assigned_branch_id = req.user.branch_id || branch_id || null;
 
   let db;
   try {
@@ -694,10 +695,16 @@ export const create_user = async (req, res) => {
         message: "Invalid organization ID.",
       });
     }
-    if (branch_id) {
+    if (req.user.branch_id && branch_id && branch_id !== req.user.branch_id) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only create users in your assigned branch.",
+      });
+    }
+    if (assigned_branch_id) {
       if (
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-          branch_id,
+          assigned_branch_id,
         )
       ) {
         return res.status(400).json({
@@ -764,9 +771,9 @@ export const create_user = async (req, res) => {
       branch_id &&
       (await pool.query(
         "SELECT id FROM branches WHERE id = $1 AND organization_id = $2 AND status = 'active'",
-        [branch_id, organization_id],
+        [assigned_branch_id, organization_id],
       ));
-    if (!organization.rowCount || (branch_id && !branch.rowCount)) {
+    if (!organization.rowCount || (assigned_branch_id && !branch.rowCount)) {
       return res
         .status(400)
         .json({ success: false, message: "Invalid organization or branch." });
@@ -787,7 +794,7 @@ export const create_user = async (req, res) => {
          RETURNING id, organization_id, branch_id, name, email, phone, role_id, designation`,
       [
         organization_id,
-        branch_id || null,
+        assigned_branch_id,
         name,
         email_address,
         phone || null,
@@ -843,8 +850,9 @@ export const list_users = async (req, res) => {
        JOIN user_roles r ON r.id = u.role_id
        LEFT JOIN branches b ON b.id = u.branch_id
          AND b.organization_id = u.organization_id
-       WHERE u.organization_id = $1`,
-      [organization_id],
+       WHERE u.organization_id = $1
+         AND ($2::uuid IS NULL OR u.branch_id = $2)`,
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -879,8 +887,10 @@ export const update_employee_status = async (req, res) => {
     const { rows } = await pool.query(
       `UPDATE users 
       SET status = $1, updated_at = NOW() 
-      WHERE id = $2 AND organization_id = $3 AND status != $4 RETURNING id, name, email, branch_id, status`,
-      [status, user_id, organization_id, status],
+      WHERE id = $2 AND organization_id = $3 AND status != $4
+        AND ($5::uuid IS NULL OR branch_id = $5)
+      RETURNING id, name, email, branch_id, status`,
+      [status, user_id, organization_id, status, req.user.branch_id],
     );
     if (!rows.length) {
       return res

@@ -255,8 +255,9 @@ export const create_transport = async (req, res) => {
       `SELECT id FROM active_transport_operators
        WHERE id = $1
        AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)
        AND status = 'active'`,
-      [operator, organization_id],
+      [operator, organization_id, branch_id],
     );
 
     if (!transport_operator.rowCount) {
@@ -364,8 +365,10 @@ export const list_transports = async (req, res) => {
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
        WHERE t.organization_id = $1
+       AND ($2::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$2)
+       AND (o.branch_id IS NULL OR o.branch_id=$2)
        ORDER BY t.created_at DESC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -410,8 +413,10 @@ export const get_transport = async (req, res) => {
          AND o.organization_id = t.organization_id
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
-       WHERE t.id = $1 AND t.organization_id = $2`,
-      [id, organization_id],
+       WHERE t.id = $1 AND t.organization_id = $2
+         AND ($3::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$3)
+         AND (o.branch_id IS NULL OR o.branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -460,8 +465,10 @@ export const list_transports_by_operator = async (req, res) => {
          AND o.organization_id = t.organization_id
        WHERE t.operator = $1
        AND t.organization_id = $2
+       AND ($3::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$3)
+       AND (o.branch_id IS NULL OR o.branch_id=$3)
        ORDER BY t.created_at DESC`,
-      [operator_id, organization_id],
+      [operator_id, organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -493,6 +500,12 @@ export const update_transport = async (req, res) => {
   } = req.body;
 
   const organization_id = req.user.organization_id;
+
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     if (
@@ -625,8 +638,9 @@ export const update_transport = async (req, res) => {
     const transport = await pool.query(
       `SELECT id, vehicle_name, slug, branch_id
        FROM active_transports
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!transport.rowCount) {
@@ -703,6 +717,7 @@ export const update_transport = async (req, res) => {
              description = $11,
              updated_at = NOW()
            WHERE id = $12 AND organization_id = $13
+             AND ($14::uuid IS NULL OR branch_id=$14)
            RETURNING *`,
           [
             branch_id || null,
@@ -718,6 +733,7 @@ export const update_transport = async (req, res) => {
             description || null,
             id,
             organization_id,
+            req.user.branch_id,
           ],
         );
         await saveDestinations(db, saved.rows[0], req.body.destination_ids);
@@ -782,8 +798,9 @@ export const update_transport_status = async (req, res) => {
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id=$4)
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {

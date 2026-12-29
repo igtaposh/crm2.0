@@ -2,8 +2,7 @@ import pool from "../../config/db.js";
 import { generateUniqueSlug } from "../../utils/generate_unique_slug.js";
 
 export const create_hotel_vendor = async (req, res) => {
-  const { name, email, phone, address, notes, destination_ids } =
-    req.body;
+  const { name, email, phone, address, notes } = req.body;
 
   const { organization_id, branch_id = null } = req.user;
 
@@ -59,23 +58,6 @@ export const create_hotel_vendor = async (req, res) => {
       });
     }
 
-    if (
-      !Array.isArray(destination_ids) ||
-      !destination_ids.length ||
-      !destination_ids.every(
-        (id) => typeof id === "string" && uuid_regex.test(id),
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Please provide valid destination IDs.",
-      });
-    }
-
-    const unique_ids = [
-      ...new Set(destination_ids.map((id) => id.toLowerCase())),
-    ];
-
     const slug = await generateUniqueSlug({
       name,
       table: "hotel_vendors",
@@ -98,22 +80,6 @@ export const create_hotel_vendor = async (req, res) => {
           message: "Invalid branch.",
         });
       }
-    }
-
-    // Check destinations
-    const destinations = await pool.query(
-      `SELECT id FROM active_destinations
-       WHERE organization_id = $1
-       AND id = ANY($2::uuid[])
-       FOR SHARE`,
-      [organization_id, unique_ids],
-    );
-
-    if (destinations.rowCount !== unique_ids.length) {
-      return res.status(400).json({
-        success: false,
-        message: "One or more destinations are invalid.",
-      });
     }
 
     db = await pool.connect();
@@ -148,23 +114,11 @@ export const create_hotel_vendor = async (req, res) => {
 
     const vendor = result.rows[0];
 
-    for (const destination_id of unique_ids) {
-      await db.query(
-        `INSERT INTO hotel_vendor_destinations
-         (vendor_id, destination_id)
-         VALUES ($1, $2)`,
-        [vendor.id, destination_id],
-      );
-    }
-
     await db.query("COMMIT");
     return res.status(201).json({
       success: true,
       message: "Hotel vendor created successfully.",
-      data: {
-        ...vendor,
-        destination_ids: unique_ids,
-      },
+      data: vendor,
     });
   } catch (error) {
     if (db) await db.query("ROLLBACK");
@@ -178,7 +132,7 @@ export const create_hotel_vendor = async (req, res) => {
 
 export const list_hotel_vendors = async (req, res) => {
   const organization_id = req.user.organization_id;
-  const { branch_id, destination_id, status } = req.query;
+  const { branch_id, status } = req.query;
 
   try {
     const uuid_regex =
@@ -191,13 +145,6 @@ export const list_hotel_vendors = async (req, res) => {
       });
     }
 
-    if (destination_id && !uuid_regex.test(destination_id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid destination ID.",
-      });
-    }
-
     if (status && !["active", "inactive"].includes(status)) {
       return res.status(400).json({
         success: false,
@@ -206,46 +153,13 @@ export const list_hotel_vendors = async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT
-         v.*,
-         COALESCE(
-           (
-             SELECT jsonb_agg(
-               jsonb_build_object(
-                 'id', d.id,
-                 'title', d.title, 'deleted_at', d.deleted_at,
-                 'state', d.state,
-                 'country', d.country
-               )
-               ORDER BY d.title
-             )
-             FROM hotel_vendor_destinations vd
-             JOIN destinations d ON d.id = vd.destination_id
-             WHERE vd.vendor_id = v.id
-             AND d.organization_id = v.organization_id
-           ),
-           '[]'::jsonb
-         ) AS destinations
+      `SELECT v.*
        FROM active_hotel_vendors v
        WHERE v.organization_id = $1
        AND ($2::uuid IS NULL OR v.branch_id = $2)
        AND ($3::varchar IS NULL OR v.status = $3)
-       AND (
-         $4::uuid IS NULL OR EXISTS (
-           SELECT 1 FROM hotel_vendor_destinations vd
-           JOIN destinations d ON d.id = vd.destination_id
-           WHERE vd.vendor_id = v.id
-           AND vd.destination_id = $4
-           AND d.organization_id = v.organization_id
-         )
-       )
        ORDER BY v.created_at DESC`,
-      [
-        organization_id,
-        branch_id || null,
-        status || null,
-        destination_id || null,
-      ],
+      [organization_id, branch_id || null, status || null],
     );
 
     return res.status(200).json({
@@ -280,8 +194,9 @@ export const get_hotel_vendor = async (req, res) => {
 
     const result = await pool.query(
       `SELECT * FROM active_hotel_vendors
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -291,24 +206,10 @@ export const get_hotel_vendor = async (req, res) => {
       });
     }
 
-    const destinations = await pool.query(
-      `SELECT d.id, d.title, d.slug, d.state,
-              d.country, d.cover_image_link, d.status
-       FROM hotel_vendor_destinations vd
-       JOIN destinations d ON d.id = vd.destination_id
-       WHERE vd.vendor_id = $1
-       AND d.organization_id = $2
-       ORDER BY d.title ASC`,
-      [id, organization_id],
-    );
-
     return res.status(200).json({
       success: true,
       message: "Hotel vendor fetched successfully.",
-      data: {
-        ...result.rows[0],
-        destinations: destinations.rows,
-      },
+      data: result.rows[0],
     });
   } catch (error) {
     return res.status(500).json({
@@ -322,8 +223,14 @@ export const update_hotel_vendor = async (req, res) => {
   const { id } = req.params;
   const organization_id = req.user.organization_id;
 
-  const { branch_id, name, email, phone, address, notes, destination_ids } =
-    req.body;
+  let { branch_id } = req.body;
+  const { name, email, phone, address, notes } = req.body;
+
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   let client;
 
@@ -425,20 +332,7 @@ export const update_hotel_vendor = async (req, res) => {
       fields.push(`notes = $${values.length}`);
     }
 
-    if (
-      destination_ids !== undefined &&
-      (!Array.isArray(destination_ids) ||
-        !destination_ids.every(
-          (id) => typeof id === "string" && uuid_regex.test(id),
-        ))
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid destination IDs.",
-      });
-    }
-
-    if (!fields.length && destination_ids === undefined) {
+    if (!fields.length) {
       return res.status(400).json({
         success: false,
         message: "Please provide fields to update.",
@@ -453,8 +347,9 @@ export const update_hotel_vendor = async (req, res) => {
     const existing = await client.query(
       `SELECT * FROM active_hotel_vendors
        WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id=$3)
        FOR UPDATE`,
-      [id, organization_id],
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!existing.rowCount) {
@@ -510,81 +405,19 @@ export const update_hotel_vendor = async (req, res) => {
       fields.push(`slug = $${values.length}`);
     }
 
-    // Update destination assignments
-    if (destination_ids !== undefined) {
-      const unique_ids = [
-        ...new Set(destination_ids.map((id) => id.toLowerCase())),
-      ];
-
-      const destinations = await client.query(
-        `SELECT id FROM active_destinations
-         WHERE organization_id = $1
-         AND id = ANY($2::uuid[])
-         FOR SHARE`,
-        [organization_id, unique_ids],
-      );
-
-      if (destinations.rowCount !== unique_ids.length) {
-        await client.query("ROLLBACK");
-
-        return res.status(400).json({
-          success: false,
-          message: "One or more destinations are invalid.",
-        });
-      }
-
-      const linked_hotel = await client.query(
-        `SELECT id FROM active_hotels WHERE vendor = $1 AND organization_id = $2
-         AND NOT (destinations = ANY($3::uuid[])) LIMIT 1`,
-        [id, organization_id, unique_ids],
-      );
-      if (linked_hotel.rowCount) {
-        await client.query("ROLLBACK");
-        return res.status(409).json({
-          success: false,
-          message: "A hotel still uses one of the removed destinations.",
-        });
-      }
-
-      // Remove old destination assignments
-      await client.query(
-        `DELETE FROM hotel_vendor_destinations
-         WHERE vendor_id = $1`,
-        [id],
-      );
-
-      // Assign new destinations
-      for (const destination_id of unique_ids) {
-        await client.query(
-          `INSERT INTO hotel_vendor_destinations
-           (vendor_id, destination_id)
-           VALUES ($1, $2)`,
-          [id, destination_id],
-        );
-      }
-    }
-
     // Update vendor details
     fields.push("updated_at = NOW()");
 
-    values.push(id, organization_id);
+    values.push(id, organization_id, req.user.branch_id);
 
     const result = await client.query(
       `UPDATE active_hotel_vendors
        SET ${fields.join(", ")}
-       WHERE id = $${values.length - 1}
-       AND organization_id = $${values.length}
+       WHERE id = $${values.length - 2}
+       AND organization_id = $${values.length - 1}
+       AND ($${values.length}::uuid IS NULL OR branch_id=$${values.length})
        RETURNING *`,
       values,
-    );
-
-    const destinations = await client.query(
-      `SELECT d.id, d.title, d.state, d.country
-       FROM hotel_vendor_destinations vd
-       JOIN destinations d ON d.id = vd.destination_id
-       WHERE vd.vendor_id = $1
-       AND d.organization_id = $2`,
-      [id, organization_id],
     );
 
     await client.query("COMMIT");
@@ -592,10 +425,7 @@ export const update_hotel_vendor = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Hotel vendor updated successfully.",
-      data: {
-        ...result.rows[0],
-        destinations: destinations.rows,
-      },
+      data: result.rows[0],
     });
   } catch (error) {
     if (client) {
@@ -644,8 +474,9 @@ export const update_hotel_vendor_status = async (req, res) => {
       `UPDATE active_hotel_vendors
        SET status = $1, notes = COALESCE($2, notes), updated_at = NOW()
        WHERE id = $3 AND organization_id = $4
+         AND ($5::uuid IS NULL OR branch_id=$5)
        RETURNING id, name, status, notes`,
-      [status, notes, id, organization_id],
+      [status, notes, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {

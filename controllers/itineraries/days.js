@@ -109,8 +109,9 @@ export const create_itinerary_day = async (req, res) => {
     // Check itinerary
     const itinerary = await pool.query(
       `SELECT id FROM active_itineraries
-       WHERE id = $1 AND organization_id = $2`,
-      [itinerary_id, organization_id],
+       WHERE id = $1 AND organization_id = $2 AND user_id=$3
+         AND branch_id IS NOT DISTINCT FROM $4::uuid`,
+      [itinerary_id, organization_id, req.user.id, req.user.branch_id],
     );
 
     if (!itinerary.rowCount) {
@@ -148,7 +149,8 @@ export const create_itinerary_day = async (req, res) => {
        )
        SELECT $1, $2, $3, $4, $5, $6, $7, $8
        FROM active_itineraries
-       WHERE id = $1 AND organization_id = $9
+       WHERE id = $1 AND organization_id = $9 AND user_id=$10
+         AND branch_id IS NOT DISTINCT FROM $11::uuid
        RETURNING *`,
       [
         itinerary_id,
@@ -160,6 +162,8 @@ export const create_itinerary_day = async (req, res) => {
         distance_km ?? null,
         travel_duration?.trim() || null,
         organization_id,
+        req.user.id,
+        req.user.branch_id,
       ],
     );
 
@@ -202,8 +206,9 @@ export const list_itinerary_days = async (req, res) => {
     // Check itinerary
     const itinerary = await pool.query(
       `SELECT id FROM active_itineraries
-       WHERE id = $1 AND organization_id = $2`,
-      [itinerary_id, organization_id],
+       WHERE id = $1 AND organization_id = $2 AND user_id=$3
+         AND branch_id IS NOT DISTINCT FROM $4::uuid`,
+      [itinerary_id, organization_id, req.user.id, req.user.branch_id],
     );
 
     if (!itinerary.rowCount) {
@@ -219,8 +224,9 @@ export const list_itinerary_days = async (req, res) => {
        JOIN active_itineraries i ON i.id = d.itinerary_id
        WHERE d.itinerary_id = $1
        AND i.organization_id = $2
+       AND i.user_id = $3 AND i.branch_id IS NOT DISTINCT FROM $4::uuid
        ORDER BY d.day_number ASC`,
-      [itinerary_id, organization_id],
+      [itinerary_id, organization_id, req.user.id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -258,8 +264,9 @@ export const get_itinerary_day = async (req, res) => {
          i.name AS itinerary_name
        FROM itinerary_days d
        JOIN active_itineraries i ON i.id = d.itinerary_id
-       WHERE d.id = $1 AND i.organization_id = $2`,
-      [id, organization_id],
+       WHERE d.id = $1 AND i.organization_id = $2
+         AND i.user_id=$3 AND i.branch_id IS NOT DISTINCT FROM $4::uuid`,
+      [id, organization_id, req.user.id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -385,8 +392,9 @@ export const update_itinerary_day = async (req, res) => {
       `SELECT d.id, d.itinerary_id, d.day_number
        FROM itinerary_days d
        JOIN active_itineraries i ON i.id = d.itinerary_id
-       WHERE d.id = $1 AND i.organization_id = $2`,
-      [id, organization_id],
+       WHERE d.id = $1 AND i.organization_id = $2
+         AND i.user_id=$3 AND i.branch_id IS NOT DISTINCT FROM $4::uuid`,
+      [id, organization_id, req.user.id, req.user.branch_id],
     );
 
     if (!itinerary_day.rowCount) {
@@ -425,6 +433,7 @@ export const update_itinerary_day = async (req, res) => {
        WHERE d.id = $8
        AND i.id = d.itinerary_id
        AND i.organization_id = $9
+       AND i.user_id = $10 AND i.branch_id IS NOT DISTINCT FROM $11::uuid
        RETURNING d.*`,
       [
         day_number,
@@ -436,6 +445,8 @@ export const update_itinerary_day = async (req, res) => {
         travel_duration?.trim() || null,
         id,
         organization_id,
+        req.user.id,
+        req.user.branch_id,
       ],
     );
 

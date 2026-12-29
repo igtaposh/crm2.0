@@ -231,8 +231,9 @@ export const list_clients = async (req, res) => {
        LEFT JOIN branches b ON b.id = c.branch_id
          AND b.organization_id = c.organization_id
        WHERE c.organization_id = $1
+         AND ($2::uuid IS NULL OR c.branch_id IS NULL OR c.branch_id=$2)
        ORDER BY c.created_at DESC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -271,8 +272,9 @@ export const get_client = async (req, res) => {
        FROM active_clients c
        LEFT JOIN branches b ON b.id = c.branch_id
          AND b.organization_id = c.organization_id
-       WHERE c.id = $1 AND c.organization_id = $2`,
-      [id, organization_id],
+       WHERE c.id = $1 AND c.organization_id = $2
+         AND ($3::uuid IS NULL OR c.branch_id IS NULL OR c.branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -316,8 +318,9 @@ export const list_clients_by_type = async (req, res) => {
          AND b.organization_id = c.organization_id
        WHERE c.organization_id = $1
        AND c.client_type = $2
+         AND ($3::uuid IS NULL OR c.branch_id IS NULL OR c.branch_id=$3)
        ORDER BY c.created_at DESC`,
-      [organization_id, client_type],
+      [organization_id, client_type, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -350,9 +353,10 @@ export const list_active_clients = async (req, res) => {
          state
        FROM active_clients
        WHERE organization_id = $1
+         AND ($2::uuid IS NULL OR branch_id IS NULL OR branch_id=$2)
        AND status = 'active'
        ORDER BY name ASC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -400,6 +404,7 @@ export const search_clients = async (req, res) => {
        FROM active_clients
        WHERE organization_id = $1
        AND status = 'active'
+         AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)
        AND (
          name ILIKE $2
          OR company_name ILIKE $2
@@ -409,7 +414,7 @@ export const search_clients = async (req, res) => {
        )
        ORDER BY name ASC
        LIMIT 50`,
-      [organization_id, `%${search.trim()}%`],
+      [organization_id, `%${search.trim()}%`, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -443,6 +448,11 @@ export const update_client = async (req, res) => {
   } = req.body;
 
   const organization_id = req.user.organization_id;
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     if (
@@ -581,8 +591,9 @@ export const update_client = async (req, res) => {
     const client = await pool.query(
       `SELECT id, name, slug, branch_id
        FROM active_clients
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id = $3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!client.rowCount) {
@@ -642,6 +653,7 @@ export const update_client = async (req, res) => {
          notes = $13,
          updated_at = NOW()
        WHERE id = $14 AND organization_id = $15
+         AND ($16::uuid IS NULL OR branch_id = $16)
        RETURNING *`,
       [
         branch_id || null,
@@ -659,6 +671,7 @@ export const update_client = async (req, res) => {
         notes || null,
         id,
         organization_id,
+        req.user.branch_id,
       ],
     );
 
@@ -711,8 +724,9 @@ export const update_client_status = async (req, res) => {
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id = $4)
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {

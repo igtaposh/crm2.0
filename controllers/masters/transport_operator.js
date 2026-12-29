@@ -126,8 +126,9 @@ export const list_transport_operators = async (req, res) => {
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
        WHERE t.organization_id = $1
+       AND ($2::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$2)
        ORDER BY t.created_at DESC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -165,8 +166,9 @@ export const get_transport_operator = async (req, res) => {
        FROM active_transport_operators t
        LEFT JOIN branches b ON b.id = t.branch_id
          AND b.organization_id = t.organization_id
-       WHERE t.id = $1 AND t.organization_id = $2`,
-      [id, organization_id],
+       WHERE t.id = $1 AND t.organization_id = $2
+         AND ($3::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -194,6 +196,12 @@ export const update_transport_operator = async (req, res) => {
   const { name, phone, address, description } = req.body;
 
   const organization_id = req.user.organization_id;
+
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     if (
@@ -251,8 +259,9 @@ export const update_transport_operator = async (req, res) => {
     const operator = await pool.query(
       `SELECT id, name, slug, branch_id
        FROM active_transport_operators
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!operator.rowCount) {
@@ -304,6 +313,7 @@ export const update_transport_operator = async (req, res) => {
          description = $6,
          updated_at = NOW()
        WHERE id = $7 AND organization_id = $8
+         AND ($9::uuid IS NULL OR branch_id=$9)
        RETURNING *`,
       [
         branch_id || null,
@@ -314,6 +324,7 @@ export const update_transport_operator = async (req, res) => {
         description || null,
         id,
         organization_id,
+        req.user.branch_id,
       ],
     );
 
@@ -366,8 +377,9 @@ export const update_transport_operator_status = async (req, res) => {
          status = $1,
          updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id=$4)
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {

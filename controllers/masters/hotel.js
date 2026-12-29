@@ -206,8 +206,9 @@ export const create_hotel = async (req, res) => {
       `SELECT id FROM active_destinations
        WHERE id = $1
        AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)
        AND status = 'active'`,
-      [destinations, organization_id],
+      [destinations, organization_id, branch_id],
     );
 
     if (!destination.rowCount) {
@@ -222,28 +223,15 @@ export const create_hotel = async (req, res) => {
       `SELECT id FROM active_hotel_vendors
        WHERE id = $1
        AND organization_id = $2
+       AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)
        AND status = 'active'`,
-      [vendor, organization_id],
+      [vendor, organization_id, branch_id],
     );
 
     if (!hotel_vendor.rowCount) {
       return res.status(400).json({
         success: false,
         message: "Invalid or inactive hotel vendor.",
-      });
-    }
-
-    // Check vendor destination assignment
-    const vendor_destination = await pool.query(
-      `SELECT vendor_id FROM hotel_vendor_destinations
-       WHERE vendor_id = $1 AND destination_id = $2`,
-      [vendor, destinations],
-    );
-
-    if (!vendor_destination.rowCount) {
-      return res.status(400).json({
-        success: false,
-        message: "Vendor is not assigned to this destination.",
       });
     }
 
@@ -338,8 +326,9 @@ export const list_hotels = async (req, res) => {
        LEFT JOIN branches b ON b.id = h.branch_id
          AND b.organization_id = h.organization_id
        WHERE h.organization_id = $1
+       AND ($2::uuid IS NULL OR h.branch_id IS NULL OR h.branch_id=$2)
        ORDER BY h.created_at DESC`,
-      [organization_id],
+      [organization_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -382,11 +371,13 @@ export const list_hotels_by_destination = async (req, res) => {
          AND d.organization_id = h.organization_id
        WHERE h.organization_id = $1
        AND h.destinations = $2
+       AND ($3::uuid IS NULL OR h.branch_id IS NULL OR h.branch_id=$3)
+       AND (v.branch_id IS NULL OR v.branch_id=$3)
        AND h.status = 'active'
        AND v.status = 'active'
        AND d.status = 'active'
        ORDER BY h.name ASC`,
-      [organization_id, destination_id],
+      [organization_id, destination_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -429,8 +420,9 @@ export const list_hotels_by_vendor = async (req, res) => {
          AND v.organization_id = h.organization_id
        WHERE h.organization_id = $1
        AND h.vendor = $2
+       AND ($3::uuid IS NULL OR h.branch_id IS NULL OR h.branch_id=$3)
        ORDER BY h.created_at DESC`,
-      [organization_id, vendor_id],
+      [organization_id, vendor_id, req.user.branch_id],
     );
 
     return res.status(200).json({
@@ -466,6 +458,12 @@ export const update_hotel = async (req, res) => {
   } = req.body;
 
   const organization_id = req.user.organization_id;
+
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     if (
@@ -644,8 +642,9 @@ export const update_hotel = async (req, res) => {
     // Check existing hotel
     const hotel = await pool.query(
       `SELECT id, name, slug, branch_id, base_price, currency, destinations FROM active_hotels
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!hotel.rowCount) {
@@ -702,20 +701,6 @@ export const update_hotel = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid or inactive hotel vendor.",
-      });
-    }
-
-    // Check vendor destination assignment
-    const vendor_destination = await pool.query(
-      `SELECT vendor_id FROM hotel_vendor_destinations
-       WHERE vendor_id = $1 AND destination_id = $2`,
-      [vendor, destinations],
-    );
-
-    if (!vendor_destination.rowCount) {
-      return res.status(400).json({
-        success: false,
-        message: "Vendor is not assigned to this destination.",
       });
     }
 
@@ -780,6 +765,7 @@ export const update_hotel = async (req, res) => {
              description = $13,
              updated_at = NOW()
            WHERE id = $14 AND organization_id = $15
+             AND ($16::uuid IS NULL OR branch_id=$16)
            RETURNING *`,
           [
             branch_id || null,
@@ -797,6 +783,7 @@ export const update_hotel = async (req, res) => {
             description || null,
             id,
             organization_id,
+            req.user.branch_id,
           ],
         ),
     );
@@ -852,8 +839,9 @@ export const update_hotel_status = async (req, res) => {
       `UPDATE active_hotels
        SET status = $1, updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id=$4)
        RETURNING *`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -953,8 +941,9 @@ export const update_hotel_price = async (req, res) => {
     const hotel = await db.query(
       `SELECT id, base_price, currency FROM active_hotels
        WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id=$3)
        FOR UPDATE`,
-      [id, organization_id],
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!hotel.rowCount) {
@@ -982,6 +971,7 @@ export const update_hotel_price = async (req, res) => {
          price_valid_to = $4,
          updated_at = NOW()
        WHERE id = $5 AND organization_id = $6
+         AND ($7::uuid IS NULL OR branch_id=$7)
        RETURNING *`,
       [
         base_price,
@@ -990,6 +980,7 @@ export const update_hotel_price = async (req, res) => {
         price_valid_to,
         id,
         organization_id,
+        req.user.branch_id,
       ],
     );
 

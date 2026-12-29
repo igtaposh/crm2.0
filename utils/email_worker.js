@@ -83,6 +83,22 @@ const build_email = async (job) => {
     email = create_quary_acknowledgement_email(snapshot);
   } else if (job.email_type === "quary_status") {
     email = create_quary_status_email(snapshot);
+    if (snapshot.quary.status === "confirmed") {
+      const itinerary_document = await get_itinerary_pdf_snapshot(
+        pool,
+        snapshot,
+      );
+      if (!itinerary_document.available) {
+        throw new Error("A complete itinerary is required for confirmation.");
+      }
+      const pdf = await generate_itinerary_pdf(itinerary_document.data);
+      attachments.push(
+        pdf_attachment(
+          pdf,
+          `Itinerary-${safe_filename(snapshot.quary.quary_no)}.pdf`,
+        ),
+      );
+    }
   } else if (
     ["first_payment", "payment_receipt", "itinerary_followup"].includes(
       job.email_type,

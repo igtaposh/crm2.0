@@ -3,6 +3,7 @@ import PDFDocument from "pdfkit";
 export const generate_itinerary_pdf = async (data) => {
   const organization = data.organization || {};
   const branch = data.branch || {};
+  const company_name = branch.branch_name || organization.name || "Travel Agency";
   const client = data.client || {};
   const quary = data.quary || {};
   const itinerary = data.itinerary || {};
@@ -68,7 +69,7 @@ export const generate_itinerary_pdf = async (data) => {
       bufferPages: true,
       info: {
         Title: `Travel Itinerary - ${quary.quary_no || ""}`,
-        Author: organization.name || "Travel Agency",
+        Author: company_name,
       },
     });
     const chunks = [];
@@ -155,7 +156,7 @@ export const generate_itinerary_pdf = async (data) => {
       .font("Helvetica-Bold")
       .fontSize(13)
       .fillColor(secondary)
-      .text(organization.name || "Travel Agency");
+      .text(company_name);
     doc.moveDown(0.5);
     doc
       .font("Helvetica-Bold")
@@ -333,7 +334,7 @@ export const generate_itinerary_pdf = async (data) => {
         })
         .fontSize(8)
         .text(
-          `${organization.name || "Travel Agency"} | Page ${
+          `${company_name} | Page ${
             index - pages.start + 1
           } of ${pages.count}`,
           42,

@@ -3,6 +3,7 @@ import PDFDocument from "pdfkit";
 export const generate_invoice_pdf = async (data) => {
   const organization = data.organization || {};
   const branch = data.branch || {};
+  const company_name = branch.branch_name || organization.name || "Travel Agency";
   const client = data.client || {};
   const quary = data.quary || {};
   const invoice = data.invoice || {};
@@ -153,7 +154,7 @@ export const generate_invoice_pdf = async (data) => {
       bufferPages: true,
       info: {
         Title: `Payment Receipt - ${invoice.payment_no || ""}`,
-        Author: organization.name || "Travel Agency",
+        Author: company_name,
       },
     });
 
@@ -221,7 +222,7 @@ export const generate_invoice_pdf = async (data) => {
     doc.rect(margin, y, content_width, 5).fill(primary);
     y += 17;
 
-    draw_text(organization.name || "TRAVEL AGENCY", margin, y, 330, {
+    draw_text(company_name, margin, y, 330, {
       bold: true,
       size: 19,
       color: primary,
@@ -548,7 +549,7 @@ export const generate_invoice_pdf = async (data) => {
       draw_line(margin, footer_y, page_width - margin, footer_y);
 
       draw_text(
-        organization.name || "Travel Agency",
+        company_name,
         margin,
         footer_y + 9,
         250,

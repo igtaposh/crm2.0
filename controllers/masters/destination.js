@@ -179,7 +179,7 @@ export const create_destination = async (req, res) => {
 
 export const list_destinations = async (req, res) => {
   const organization_id = req.user.organization_id;
-  const { branch_id, status, search } = req.query;
+  let { branch_id, status, search } = req.query;
 
   try {
     let query = `
@@ -188,6 +188,13 @@ export const list_destinations = async (req, res) => {
     `;
 
     const values = [organization_id];
+    if (req.user.branch_id) {
+      if (branch_id && branch_id !== req.user.branch_id)
+        return res.status(403).json({ success: false, message: "Branch access denied." });
+      branch_id = req.user.branch_id;
+      values.push(branch_id);
+      query += ` AND (branch_id IS NULL OR branch_id = $${values.length})`;
+    }
 
     if (branch_id) {
       if (
@@ -202,8 +209,10 @@ export const list_destinations = async (req, res) => {
         });
       }
 
-      values.push(branch_id);
-      query += ` AND branch_id = $${values.length}`;
+      if (!req.user.branch_id) {
+        values.push(branch_id);
+        query += ` AND branch_id = $${values.length}`;
+      }
     }
 
     if (status) {
@@ -273,8 +282,9 @@ export const get_destination = async (req, res) => {
 
     const result = await pool.query(
       `SELECT ${destinationColumns} FROM active_destinations
-       WHERE id = $1 AND organization_id = $2`,
-      [id, organization_id],
+       WHERE id = $1 AND organization_id = $2
+         AND ($3::uuid IS NULL OR branch_id IS NULL OR branch_id=$3)`,
+      [id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
@@ -300,9 +310,9 @@ export const get_destination = async (req, res) => {
 export const update_destination = async (req, res) => {
   const { id } = req.params;
   const organization_id = req.user.organization_id;
+  let branch_id = req.body.branch_id;
 
   const {
-    branch_id,
     title,
     state,
     country,
@@ -311,6 +321,12 @@ export const update_destination = async (req, res) => {
     images_link,
     notes,
   } = req.body;
+
+  if (req.user.branch_id) {
+    if (branch_id && branch_id !== req.user.branch_id)
+      return res.status(403).json({ success: false, message: "Branch access denied." });
+    branch_id = req.user.branch_id;
+  }
 
   try {
     const uuid_regex =
@@ -364,8 +380,10 @@ export const update_destination = async (req, res) => {
       }
 
       const current = await pool.query(
-        "SELECT title, branch_id FROM active_destinations WHERE id=$1 AND organization_id=$2",
-        [id, organization_id],
+        `SELECT title, branch_id FROM active_destinations
+         WHERE id=$1 AND organization_id=$2
+           AND ($3::uuid IS NULL OR branch_id=$3)`,
+        [id, organization_id, req.user.branch_id],
       );
       if (!current.rowCount)
         return res.status(404).json({ success: false, message: "Destination not found." });
@@ -484,7 +502,7 @@ export const update_destination = async (req, res) => {
 
     fields.push("updated_at = NOW()");
 
-    values.push(id, organization_id);
+    values.push(id, organization_id, req.user.branch_id);
 
     const result = await save_with_images(
       req,
@@ -493,8 +511,9 @@ export const update_destination = async (req, res) => {
         db.query(
           `UPDATE active_destinations
            SET ${fields.join(", ")}
-           WHERE id = $${values.length - 1}
-           AND organization_id = $${values.length}
+           WHERE id = $${values.length - 2}
+           AND organization_id = $${values.length - 1}
+           AND ($${values.length}::uuid IS NULL OR branch_id = $${values.length})
            RETURNING ${destinationColumns}`,
           values,
         ),
@@ -555,8 +574,9 @@ export const update_destination_status = async (req, res) => {
       `UPDATE active_destinations
        SET status = $1, updated_at = NOW()
        WHERE id = $2 AND organization_id = $3
+         AND ($4::uuid IS NULL OR branch_id = $4)
        RETURNING id, title, status, updated_at`,
-      [status, id, organization_id],
+      [status, id, organization_id, req.user.branch_id],
     );
 
     if (!result.rowCount) {
